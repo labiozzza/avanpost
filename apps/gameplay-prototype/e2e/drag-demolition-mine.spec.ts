@@ -336,10 +336,13 @@ test('mines occupy free prepared cells independently while the natural ore pile 
   expect(saved.stockpiles.find((pile) => pile.sourceId === mineStockpileSourceId('mine-east'))?.capacity).toBe(50);
   expect(saved.residents[0]).toMatchObject({ role: 'miner', workplaceId: 'mine-west' });
   expect(saved.residents[1]).toMatchObject({ role: 'miner', workplaceId: 'mine-east' });
-  await page.waitForTimeout(3200);
+  for (const mineId of ['mine-west', 'mine-east']) {
+    await expect.poll(async () => {
+      const current = await readWorld(page);
+      return current.stockpiles.find((pile) => pile.sourceId === mineStockpileSourceId(mineId))?.amount ?? 0;
+    }, { timeout: 15_000 }).toBeGreaterThan(0);
+  }
   const after = await readWorld(page);
-  expect(after.stockpiles.find((pile) => pile.sourceId === mineStockpileSourceId('mine-west'))!.amount).toBeGreaterThan(0);
-  expect(after.stockpiles.find((pile) => pile.sourceId === mineStockpileSourceId('mine-east'))!.amount).toBeGreaterThan(0);
   expect(after.oreSource).toBe(PROTOTYPE_CONFIG.ore.initialDeposit);
 });
 

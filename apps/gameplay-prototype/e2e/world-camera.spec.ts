@@ -281,7 +281,7 @@ async function expectUniformRenderScale(canvas: Locator): Promise<Record<string,
   expect(metrics.cameraX).toBeCloseTo(metrics.cameraY, 4);
   expect(metrics.cssAspect).toBeCloseTo(metrics.bufferAspect, 4);
   expect(Object.keys(metrics.spriteAspectScale).sort()).toEqual([
-    'house', 'resident', 'stone', 'store', 'tree', 'woodStockpile'
+    'house', 'houseLevel2', 'resident', 'stone', 'store', 'tree', 'woodStockpile'
   ]);
   for (const [asset, scale] of Object.entries(metrics.spriteAspectScale)) {
     expect(scale, `${asset} source-to-display aspect ratio`).toBeCloseTo(1, 4);

@@ -1878,6 +1878,54 @@ function renderWorldActions(): void {
   if (!worldActions.hidden) worldActionButtons.append(buttonList);
 }
 
+function renderResidentList(): void {
+  const existing = new Map(Array.from(residentList.querySelectorAll<HTMLButtonElement>('.resident-row'))
+    .map((row) => [row.dataset.residentId ?? '', row] as const));
+  const rows = simulation.world.residents.map((person) => {
+    let row = existing.get(person.id);
+    if (!row) {
+      row = document.createElement('button');
+      row.type = 'button';
+      row.className = 'resident-row';
+      row.dataset.residentId = person.id;
+      const avatar = document.createElement('span');
+      avatar.className = 'avatar';
+      const image = document.createElement('img');
+      image.src = `${import.meta.env.BASE_URL}assets/peace-v2/worker_idle.png`;
+      image.alt = '';
+      avatar.append(image);
+      const meta = document.createElement('span');
+      meta.className = 'resident-meta';
+      meta.append(document.createElement('strong'), document.createElement('small'));
+      const state = document.createElement('span');
+      state.className = 'resident-state';
+      row.append(avatar, meta, state);
+      row.addEventListener('click', () => selectResident(person.id));
+    }
+
+    row.className = `resident-row${person.id === selectedResidentId ? ' selected' : ''}`;
+    row.setAttribute('aria-label', `${person.name}: ${roleLabel(person.role)}, ${modeLabel(person.mode)}`);
+    row.querySelector<HTMLElement>('.resident-meta strong')!.textContent = person.name;
+    row.querySelector<HTMLElement>('.resident-meta small')!.textContent = person.role === 'hauler'
+      ? `${roleLabel(person.role)} · очередь`
+      : ['woodcutter', 'miner', 'builder'].includes(person.role)
+        ? `${roleLabel(person.role)} · ${person.logisticsMode === 'hauler' ? 'грузчик' : 'самостоятельно'}`
+        : roleLabel(person.role);
+    row.querySelector<HTMLElement>('.resident-state')!.textContent = person.cargo ? `несёт ${person.cargoAmount}` :
+      person.mode === 'blocked' ? person.task.toLowerCase().includes('грузчик') ? 'ждёт грузчика' : 'ждёт' :
+        person.mode === 'building' ? 'строит' : person.mode === 'moving' ? 'в пути' : '';
+    return row;
+  });
+
+  // Keep existing buttons attached while live task progress updates the HUD.
+  // Replacing all rows on each UI refresh makes touch/click targets disappear.
+  for (let index = 0; index < rows.length; index += 1) {
+    const row = rows[index]!;
+    if (residentList.children.item(index) !== row) residentList.insertBefore(row, residentList.children.item(index));
+  }
+  while (residentList.children.length > rows.length) residentList.lastElementChild?.remove();
+}
+
 function updateUI(): void {
   const totals = simulation.totals();
   const signature = JSON.stringify({
@@ -1952,37 +2000,7 @@ function updateUI(): void {
   updateInspection();
   renderWorldActions();
 
-  residentList.replaceChildren(...simulation.world.residents.map((person) => {
-    const row = document.createElement('button');
-    row.type = 'button';
-    row.className = `resident-row${person.id === selectedResidentId ? ' selected' : ''}`;
-    row.setAttribute('aria-label', `${person.name}: ${roleLabel(person.role)}, ${modeLabel(person.mode)}`);
-    const avatar = document.createElement('span');
-    avatar.className = 'avatar';
-    const image = document.createElement('img');
-    image.src = `${import.meta.env.BASE_URL}assets/peace-v2/worker_idle.png`;
-    image.alt = '';
-    avatar.append(image);
-    const meta = document.createElement('span');
-    meta.className = 'resident-meta';
-    const name = document.createElement('strong');
-    name.textContent = person.name;
-    const role = document.createElement('small');
-    role.textContent = person.role === 'hauler'
-      ? `${roleLabel(person.role)} · очередь`
-      : ['woodcutter', 'miner', 'builder'].includes(person.role)
-        ? `${roleLabel(person.role)} · ${person.logisticsMode === 'hauler' ? 'грузчик' : 'самостоятельно'}`
-        : roleLabel(person.role);
-    meta.append(name, role);
-    const state = document.createElement('span');
-    state.className = 'resident-state';
-    state.textContent = person.cargo ? `несёт ${person.cargoAmount}` :
-      person.mode === 'blocked' ? person.task.toLowerCase().includes('грузчик') ? 'ждёт грузчика' : 'ждёт' :
-        person.mode === 'building' ? 'строит' : person.mode === 'moving' ? 'в пути' : '';
-    row.append(avatar, meta, state);
-    row.addEventListener('click', () => selectResident(person.id));
-    return row;
-  }));
+  renderResidentList();
 
   const siteRows = simulation.world.sites.filter((site) => site.kind !== 'road').map((site) => {
     const row = document.createElement('div');

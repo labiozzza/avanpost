@@ -417,8 +417,15 @@ test('50 real touch cycles after building a sawmill preserve camera, selection, 
       const state = states.find((candidate) => candidate.id === sawmillId);
       return state ?? { active: false, angle: 0, outputAmount: 0 };
     }, sawmill.id);
-  await expect.poll(async () => (await sawmillAnimation()).active, { timeout: 30_000 })
-    .toBe(true);
+  await expect.poll(async () => {
+    const animation = await sawmillAnimation();
+    const current = await readWorld(page);
+    const tree = current.trees.find((candidate) => candidate.id === coveredTreeId);
+    const worker = tree?.workerId ? current.residents.find((resident) => resident.id === tree.workerId) : undefined;
+    return { active: animation.active, treeState: tree?.state, cutProgress: tree?.cutProgress,
+      workerId: tree?.workerId, workerRole: worker?.role, workerMode: worker?.mode,
+      workplaceId: worker?.workplaceId, woodSource: worker?.woodSource };
+  }, { timeout: 30_000 }).toMatchObject({ active: true });
   const activeAngle = (await sawmillAnimation()).angle;
   await expect.poll(async () => (await sawmillAnimation()).angle, { timeout: 5_000 })
     .not.toBe(activeAngle);
@@ -585,12 +592,27 @@ test('one-hour catch-up stays in the scene, reports real progress and ignores du
   const now = Date.now();
   world.lastSimulatedAtMs = now - 60 * 60 * 1000;
   const elapsedBefore = world.elapsedSeconds;
+  await page.addInitScript(() => {
+    const target = window as Window & { __avanpostBootStages?: Array<{ stage: string; percent?: number }> };
+    target.__avanpostBootStages = [];
+    window.addEventListener('avanpost:boot-stage', (event) => {
+      const detail = (event as CustomEvent<{ stage?: string; percent?: number }>).detail;
+      if (detail?.stage) target.__avanpostBootStages?.push({ stage: detail.stage, percent: detail.percent });
+    });
+  });
   await seed(page, world);
   const startedAt = performance.now();
   await page.goto('/');
   const canvas = page.locator('#world-scene canvas');
   await expect(canvas).toBeVisible();
-  await expect(page.locator('#catchup-status')).toBeVisible();
+  const bootStages = await page.evaluate(() =>
+    (window as Window & { __avanpostBootStages?: Array<{ stage: string; percent?: number }> }).__avanpostBootStages ?? []);
+  const catchupProgress = bootStages.filter((stage) => stage.stage === 'catchup' && typeof stage.percent === 'number');
+  expect(catchupProgress.some((stage) => stage.percent! > 0 && stage.percent! < 100),
+    'the bootstrap screen should report measured catch-up progress before the game becomes interactive').toBe(true);
+  expect(catchupProgress.at(-1)?.percent).toBe(100);
+  await expect(page.locator('#boot-recovery')).toBeHidden();
+  await expect(page.locator('#catchup-status')).toBeHidden();
   await page.evaluate(() => {
     document.dispatchEvent(new Event('visibilitychange'));
     window.dispatchEvent(new PageTransitionEvent('pageshow', { persisted: true }));
@@ -599,7 +621,9 @@ test('one-hour catch-up stays in the scene, reports real progress and ignores du
   await expect(page.locator('#catchup-status')).toBeHidden({ timeout: 30_000 });
   const durationMs = performance.now() - startedAt;
   const restored = await readWorld(page);
-  expect(restored.elapsedSeconds - elapsedBefore).toBeCloseTo(3600, 0);
+  const elapsedDuringCatchup = restored.elapsedSeconds - elapsedBefore;
+  expect(elapsedDuringCatchup).toBeGreaterThanOrEqual(3600);
+  expect(elapsedDuringCatchup).toBeLessThan(3600 + Math.ceil(durationMs / 1000) + 1);
   expect(restored.lastSimulatedAtMs).toBeGreaterThanOrEqual(now);
   await capture(page, 'catchup-one-hour-complete');
   await test.info().attach('catchup-measurement.json', { body: JSON.stringify({

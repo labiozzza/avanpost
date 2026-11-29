@@ -115,7 +115,7 @@ async function expectAspectPreserved(page: Page): Promise<Record<string, number>
   expect(state.scaleX).toBeCloseTo(state.scaleY, 4);
   expect(state.cssAspect).toBeCloseTo(state.bufferAspect, 4);
   expect(Object.keys(state.spriteScale).sort()).toEqual([
-    'house', 'resident', 'stone', 'store', 'tree', 'woodStockpile'
+    'house', 'houseLevel2', 'resident', 'stone', 'store', 'tree', 'woodStockpile'
   ]);
   for (const [name, ratio] of Object.entries(state.spriteScale)) {
     expect(ratio, `${name} source/display scale`).toBeCloseTo(1, 4);

@@ -224,7 +224,11 @@ test('shows the complete tree fall, stump, regrowth and planted sapling cycle in
     await page.addInitScript(({ key, world }) => localStorage.setItem(key, JSON.stringify(world)),
       { key: STORAGE_KEY, world: prepared });
     await page.goto('/');
-    await expect(page.locator('#world-scene canvas')).toBeVisible();
+    const canvas = page.locator('#world-scene canvas');
+    await expect.poll(async () => {
+      await page.clock.runFor(100);
+      return canvas.isVisible();
+    }, { timeout: 15_000, intervals: [100, 250, 500] }).toBe(true);
 
     await page.clock.runFor(250);
     await expect.poll(async () => (await treeFrame())?.state).toBe('falling');
@@ -253,7 +257,6 @@ test('shows the complete tree fall, stump, regrowth and planted sapling cycle in
     const plantingCell = LAND_GRID_CELLS.find((cell) => cell.environment === 'surface' &&
       cell.column === 1 && cell.row === LAND_GRID_CONFIG.surfaceCellRow)!;
     await page.locator('#grid-button').click();
-    const canvas = page.locator('#world-scene canvas');
     const point = await canvas.evaluate((element, cell) => {
       const target = element as HTMLCanvasElement;
       const bounds = target.getBoundingClientRect();
