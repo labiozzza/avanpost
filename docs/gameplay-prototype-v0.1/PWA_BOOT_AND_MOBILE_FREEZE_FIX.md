@@ -67,7 +67,7 @@
 | Установленная PWA на физическом iPhone/WebKit | NOT VERIFIED |
 | Полный GitHub Actions CI | PASS: 48 passed, 2 skipped; [run #56](https://github.com/labiozzza/avanpost/actions/runs/46258651471), код SHA `064d8a67bdecc39d58fe76c16726a187eab238c2` |
 | Локальный production release | PASS: `064d8a67bdec-20261129131047`; `/_healthz`, HTML, JS и CSS отвечают HTTP 200 на `127.0.0.1:7070` |
-| Публичный туннель, `/_healthz` и JS/CSS-хэши | FAIL: HTTPS `/_healthz` вернул Tuna HTTP 404 «Туннель не найден», заголовка release нет; публичные хэши NOT VERIFIED |
+| Публичный туннель, `/_healthz` и JS/CSS-хэши | PASS: HTTP 200; публичный build ID совпадает с локальным, SHA-256 JS/CSS совпадают |
 
 ## Скриншоты и видео
 
@@ -95,7 +95,9 @@
 | `/assets/index-sIgZW6rF.js` | `ACA0A2BCDCCE514D11DBA9E82A93BF8888C8AF6D341317990BA3110EB2A6B614` |
 | `/assets/index-CZN-JmF6.css` | `84AE86FBA703EEA13837064ACE5AA783CF01489CD063C070701251063C144ABE` |
 
-Публичный GET к [`/_healthz`](https://tester.a.2na.am/_healthz) 29 ноября в 13:18 UTC и повторная проверка в 13:25 UTC вернули HTML Tuna `404 Not Found` «Туннель не найден», без заголовка `X-AVANPOST-Build`. Публичные release ID и JS/CSS-хэши не подтверждены, поэтому релиз остаётся **NOT DEPLOYED публично**. В отдельной вкладке браузер показал приложение со старыми хэшами; это может быть кэш Service Worker и не подтверждает состояние публичного сервера. В Tuna Desktop не выполнялся вход и не менялись настройки. Чтобы завершить публикацию, существующий домен `tester.a.2na.am` должен быть подключён к локальному `127.0.0.1:7070`.
+После восстановления маршрута публичные HTTPS GET вернули HTTP 200 для `/`, `/_healthz`, `/sw.js`, `/manifest.webmanifest`, JS и CSS. Health JSON и заголовок `X-AVANPOST-Build` совпадают с release `064d8a67bdec-20261129131047`; SHA-256 публичных JS/CSS совпадает с локальными значениями ниже. Публичная публикация **DEPLOYED и VERIFIED**.
+
+Ранее, пока маршрут отвечал Tuna 404, отдельная вкладка браузера показывала старые asset names; это мог быть кэш Service Worker. Профиль владельца и установленная PWA на iPhone не проверялись, кэш и сохранения не очищались. Вход в Tuna Desktop и изменение настроек не выполнялись.
 
 Production server сейчас запущен только в текущей пользовательской сессии. Автозапуск при входе не настраивался: ранее automatic approval review отклонил создание постоянной задачи Windows.
 
