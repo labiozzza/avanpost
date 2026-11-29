@@ -3,7 +3,7 @@ import './style.css';
 import { absenceText, catchUpSettlement } from './offline-progress.js';
 import { registerSW } from 'virtual:pwa-register';
 import {
-  createNewWorld, demolitionRefund, parseSavedWorld, PrototypeSimulation, STORAGE_KEY, ECONOMY_VERSION, costOf,
+  createNewWorld, demolitionRefund, isLooseMaterial, parseSavedWorld, PrototypeSimulation, STORAGE_KEY, ECONOMY_VERSION, costOf,
   modeLabel, roleLabel, PROTOTYPE_CONFIG, landCellNumber, productionPriorityLabel, BUILDING_FOOTPRINTS,
   mineStockpileSourceId,
   resourceLabel, resourceLabelGenitive, type BuildingKind, type WoodSourceId, type WorkRole, type LogisticsMode,
@@ -17,6 +17,56 @@ import { MAX_SAVE_EXPORT_BYTES, parseSaveExport, serializeSaveExport, type SaveE
 import { RuntimeDiagnostics, safeErrorFrames, safeErrorType } from './runtime-diagnostics.js';
 
 document.documentElement.dataset.build = __APP_BUILD_ID__;
+
+const RUNTIME_DIAGNOSTICS_STATE_KEY = 'avanpost:runtime-diagnostics:last-state:v1';
+type BootStage = 'application' | 'game' | 'restore' | 'catchup';
+let appBootReady = false;
+let appBootFailure: string | null = null;
+let finishSceneRender!: () => void;
+const firstSceneRender = new Promise<void>((resolve) => { finishSceneRender = resolve; });
+window.addEventListener('avanpost:scene-rendered', () => finishSceneRender(), { once: true });
+
+function publishBootStage(stage: BootStage, title: string, message: string, percent?: number): void {
+  window.dispatchEvent(new CustomEvent('avanpost:boot-stage', {
+    detail: { stage, title, message, ...(percent === undefined ? {} : { percent }) }
+  }));
+}
+
+function failApplicationBoot(message: string): void {
+  appBootFailure = message;
+  window.dispatchEvent(new CustomEvent('avanpost:boot-failure', { detail: { message } }));
+}
+
+publishBootStage('application', 'Запуск приложения', 'Загружаем Phaser и проверяем игровые файлы…');
+
+interface RuntimeDiagnosticState {
+  sessionStartedAt?: string;
+  lastUiAction?: { name: string; at: string };
+  lastLoop?: {
+    at: string;
+    frameScheduled: boolean;
+    simulationHeartbeat: number | null;
+    sceneHeartbeat: number | null;
+    catchingUp: boolean;
+    panelOpen: boolean;
+    visibility: DocumentVisibilityState;
+  };
+}
+
+function readRuntimeDiagnosticState(): RuntimeDiagnosticState | null {
+  try {
+    const raw = localStorage.getItem(RUNTIME_DIAGNOSTICS_STATE_KEY);
+    if (!raw) return null;
+    const value = JSON.parse(raw) as RuntimeDiagnosticState;
+    return value && typeof value === 'object' ? value : null;
+  } catch { return null; }
+}
+
+function updateRuntimeDiagnosticState(patch: Partial<RuntimeDiagnosticState>): void {
+  try { localStorage.setItem(RUNTIME_DIAGNOSTICS_STATE_KEY, JSON.stringify({
+    ...(readRuntimeDiagnosticState() ?? {}), ...patch
+  })); } catch { /* A diagnostic write never blocks game input or replaces the settlement save. */ }
+}
 
 const $ = <T extends HTMLElement>(id: string): T => {
   const element = document.getElementById(id);
@@ -56,6 +106,9 @@ const importSaveFile = $('import-save-file') as HTMLInputElement;
 const demolitionDialog = $('demolition-dialog') as HTMLDialogElement;
 const demolitionDialogTitle = $('demolition-dialog-title');
 const cancelDemolitionConfirmButton = $('cancel-demolition-confirm') as HTMLButtonElement;
+const clearStockpileDialog = $('clear-stockpile-dialog') as HTMLDialogElement;
+const clearStockpileDetails = $('clear-stockpile-details');
+const confirmStockpileClearButton = $('confirm-stockpile-clear') as HTMLButtonElement;
 const roadRemovalDialog = $('road-removal-dialog') as HTMLDialogElement;
 const buildRoadButton = $('build-road') as HTMLButtonElement;
 buildRoadButton.hidden = !FEATURES.roadsEnabled;
@@ -80,10 +133,12 @@ const worldActionButtons = $('world-action-buttons');
 const woodSourceControls = $('wood-source-controls');
 const forestWayfinder = $('forest-wayfinder');
 const forestDirection = $('forest-direction');
+const offlineCacheStatus = $('offline-cache-status');
 let forestWayfinderDismissed = false;
 
 let rawSave: string | null = null;
 let localStorageReadFailed = false;
+publishBootStage('restore', 'Восстановление поселения', 'Читаем сохранение и применяем совместимые обновления…');
 try { rawSave = localStorage.getItem(STORAGE_KEY); }
 catch { localStorageReadFailed = true; }
 const saved = parseSavedWorld(rawSave);
@@ -116,6 +171,7 @@ let pendingDemolitionBuildingId: string | null = null;
 let pendingDemolitionStoreStock: { wood: number; ore: number } | null = null;
 let pendingRoadId: string | null = null;
 let pendingSiteId: string | null = null;
+let pendingStockpileClear: { id: string; amount: number; resource: Resource } | null = null;
 let pendingSaveImport: SaveExport | null = null;
 let recoveryImportPicker = false;
 let lastUiSignature = '';
@@ -127,6 +183,37 @@ let frameScheduled = false;
 let lastRoleSwitch: { residentId: string; role: WorkRole; at: number } | null = null;
 let runtimeRecoveryDialog: HTMLDialogElement | null = null;
 let runtimeRecoveryStatus: HTMLElement | null = null;
+let lastDiagnosticLoopWrite = 0;
+updateRuntimeDiagnosticState({ sessionStartedAt: new Date().toISOString() });
+
+function recordUiAction(name: string): void {
+  updateRuntimeDiagnosticState({ lastUiAction: { name: name.slice(0, 80), at: new Date().toISOString() } });
+}
+
+function persistLoopDiagnostic(now: number): void {
+  if (now - lastDiagnosticLoopWrite < 5000) return;
+  lastDiagnosticLoopWrite = now;
+  const canvas = document.querySelector<HTMLCanvasElement>('#world-scene canvas');
+  updateRuntimeDiagnosticState({ lastLoop: {
+    at: new Date().toISOString(),
+    frameScheduled,
+    simulationHeartbeat: Number(document.documentElement.dataset.simulationHeartbeat) || null,
+    sceneHeartbeat: Number(canvas?.dataset.sceneHeartbeat) || null,
+    catchingUp,
+    panelOpen: panelMode !== null,
+    visibility: document.visibilityState
+  } });
+}
+
+document.addEventListener('click', (event) => {
+  const button = event.target instanceof Element ? event.target.closest('button') : null;
+  if (button) recordUiAction(`button:${button.id || button.classList.item(0) || 'anonymous'}`);
+}, true);
+document.addEventListener('pointerdown', (event) => {
+  if (event.target instanceof Element && event.target.closest('#world-scene')) recordUiAction('world:pointerdown');
+}, true);
+document.addEventListener('pointercancel', () => recordUiAction('world:pointercancel'), true);
+document.addEventListener('visibilitychange', () => persistLoopDiagnostic(performance.now()));
 
 window.addEventListener('error', (event) => {
   runtimeDiagnostics.record({ type: 'uncaught-error', errorType: safeErrorType(event.error),
@@ -140,7 +227,14 @@ window.addEventListener('avanpost:phaser-error', (event) => {
   const errorType = (event as CustomEvent<{ errorType?: unknown }>).detail?.errorType;
   runtimeDiagnostics.record({ type: 'phaser-error', errorType: typeof errorType === 'string' ? errorType : 'Error',
     loopScheduled: frameScheduled, operation: 'phaser-scene' });
+  if (!appBootReady) failApplicationBoot('Сцена игры завершилась с ошибкой. Сохранение не удалено; можно экспортировать его и повторить запуск.');
   showRuntimeRecovery('scene-error');
+});
+window.addEventListener('avanpost:required-asset-error', (event) => {
+  const message = (event as CustomEvent<{ message?: unknown }>).detail?.message;
+  failApplicationBoot(typeof message === 'string'
+    ? message
+    : 'Не удалось загрузить необходимый игровой ресурс. Сохранение не затронуто; проверьте соединение и повторите запуск.');
 });
 
 if (typeof PerformanceObserver !== 'undefined') {
@@ -269,8 +363,38 @@ $('ios-install-dismiss').addEventListener('click', () => {
 const updateSW = registerSW({
   immediate: true,
   onNeedRefresh() { updateBanner.hidden = false; },
-  onOfflineReady() { showToast('Игра готова к запуску без интернета.'); }
+  onOfflineReady() { void verifyOfflineReadiness(); }
 });
+
+async function verifyOfflineReadiness(): Promise<void> {
+  if (!appBootReady || !('serviceWorker' in navigator) || !('caches' in window)) return;
+  try {
+    const registration = await navigator.serviceWorker.ready;
+    if (!registration.active) return;
+    const cacheNames = (await caches.keys()).filter((name) => /precache/i.test(name));
+    if (!cacheNames.length) return;
+    const cachedPaths = new Set<string>();
+    for (const name of cacheNames) {
+      const cache = await caches.open(name);
+      for (const request of await cache.keys()) cachedPaths.add(new URL(request.url).pathname);
+    }
+    const requiredPaths = new Set<string>([new URL('index.html', registration.scope).pathname]);
+    const workerPath = new URL(registration.active.scriptURL).pathname;
+    for (const entry of performance.getEntriesByType('resource')) {
+      let url: URL;
+      try { url = new URL(entry.name); } catch { continue; }
+      if (url.origin !== location.origin || !/\.(?:m?js|css|png|svg|woff2|webmanifest)$/i.test(url.pathname)) continue;
+      if (url.pathname === workerPath) continue;
+      requiredPaths.add(url.pathname);
+    }
+    const missing = [...requiredPaths].filter((path) => !cachedPaths.has(path));
+    if (missing.length) return;
+    offlineCacheStatus.textContent = `Готово к запуску без интернета · проверено файлов: ${requiredPaths.size}.`;
+    offlineCacheStatus.hidden = false;
+    showToast('Офлайн-копия проверена: экран, код, стили и загруженные игровые ресурсы есть в локальном кеше.');
+  } catch { /* Cache inspection never claims offline readiness when it cannot verify the files. */ }
+}
+
 if ('serviceWorker' in navigator) {
   void navigator.serviceWorker.ready.then((registration) => {
     const showWaitingUpdate = () => {
@@ -282,6 +406,7 @@ if ('serviceWorker' in navigator) {
       });
     });
     showWaitingUpdate();
+    void verifyOfflineReadiness();
   });
 }
 $('pwa-update-now').addEventListener('click', () => {
@@ -402,6 +527,7 @@ function selectResident(id: string): void {
 }
 
 function closePanel(): void {
+  if (panelMode !== null) recordUiAction('panel:close');
   if (panelMode === 'resident') setResidentCameraPresentation(false);
   panelMode = null;
   controlPanel.hidden = true;
@@ -409,6 +535,7 @@ function closePanel(): void {
 }
 
 function openPanel(mode: Exclude<PanelMode, null>): void {
+  recordUiAction(`panel:open:${mode}`);
   // Reopening the same inspection must restore its contextual actions even
   // when the simulation itself has not changed since the panel was closed.
   lastUiSignature = '';
@@ -528,6 +655,7 @@ const scene = new PrototypeScene(simulation, {
 focusResidentCamera = (id) => scene.focusResident(id);
 setResidentCameraPresentation = (expanded) => scene.setResidentSheetExpanded(expanded);
 
+publishBootStage('game', 'Загрузка игры', 'Запускаем Phaser и загружаем необходимые игровые ресурсы…');
 game = new Phaser.Game({
   type: Phaser.AUTO,
   parent: 'world-scene',
@@ -804,7 +932,11 @@ async function shareOrDownloadJson(contents: string, fileName: string, title: st
 
 async function exportRuntimeDiagnostics(): Promise<boolean> {
   try {
-    await shareOrDownloadJson(JSON.stringify(runtimeDiagnostics.snapshot(), null, 2),
+    await shareOrDownloadJson(JSON.stringify({
+      exportedAt: new Date().toISOString(),
+      events: runtimeDiagnostics.snapshot(),
+      lastState: readRuntimeDiagnosticState()
+    }, null, 2),
       'avanpost-runtime-diagnostics.json', 'Диагностика AVANPOST');
     showToast('Обезличенный журнал диагностики подготовлен.');
     return true;
@@ -1363,6 +1495,53 @@ confirmCancelSiteButton.addEventListener('click', () => {
 $('keep-site').addEventListener('click', () => { pendingSiteId = null; });
 cancelSiteDialog.addEventListener('close', () => { pendingSiteId = null; });
 
+function stockpileSelectionAmount(pile: PrototypeWorld['stockpiles'][number]): number {
+  return isLooseMaterial(pile)
+    ? simulation.world.stockpiles.filter((candidate) => isLooseMaterial(candidate) &&
+      candidate.resource === pile.resource && candidate.x === pile.x)
+      .reduce((sum, candidate) => sum + Math.max(0, candidate.amount), 0)
+    : Math.max(0, pile.amount);
+}
+
+function showStockpileClearConfirmation(pileId: string): void {
+  const pile = simulation.world.stockpiles.find((candidate) => candidate.id === pileId);
+  const amount = pile ? stockpileSelectionAmount(pile) : 0;
+  if (!pile || amount <= 0) {
+    showToast('В этой куче больше нет ресурсов.', 'error');
+    updateUI();
+    return;
+  }
+  pendingStockpileClear = { id: pile.id, amount, resource: pile.resource };
+  const noun = pile.resource === 'ore' ? 'породы' : 'древесины';
+  clearStockpileDetails.textContent = `На земле лежит ${amount} ${amount === 1 ? `единица ${noun}` : `единиц ${noun}`}. Удалить безвозвратно? Грузы, уже находящиеся у жителей, сохранятся.`;
+  if (!clearStockpileDialog.open) clearStockpileDialog.showModal();
+}
+
+confirmStockpileClearButton.addEventListener('click', () => {
+  const pending = pendingStockpileClear;
+  if (!pending) return;
+  const current = simulation.world.stockpiles.find((candidate) => candidate.id === pending.id);
+  if (!current) {
+    clearStockpileDialog.close();
+    showToast('Эта куча уже исчезла.', 'error');
+    updateUI();
+    return;
+  }
+  if (current.resource !== pending.resource || stockpileSelectionAmount(current) !== pending.amount) {
+    showToast('Количество изменилось; проверь обновлённое подтверждение.', 'error');
+    showStockpileClearConfirmation(current.id);
+    return;
+  }
+  const result = simulation.clearStockpile(pending.id);
+  clearStockpileDialog.close();
+  if (!result.ok) showToast(result.reason, 'error');
+  else showToast(`Уничтожено ${result.amount} ед. ${resourceLabelGenitive(result.resource)}. Грузы в руках жителей сохранены.`);
+  dirty = true;
+  updateUI();
+  persistWorld();
+});
+clearStockpileDialog.addEventListener('close', () => { pendingStockpileClear = null; });
+
 function renderWorldActions(): void {
   worldActionButtons.replaceChildren();
   if (panelMode !== 'details') {
@@ -1686,9 +1865,15 @@ function renderWorldActions(): void {
   } else if (currentInspection.startsWith('pile:')) {
     worldActions.hidden = false;
     const pile = simulation.world.stockpiles.find((candidate) => candidate.id === currentInspection.slice(5));
-    addNote(pile
-      ? `${pile.amount} ед. ${resourceLabelGenitive(pile.resource)} остаются здесь, пока их физически не заберут. Перевозка дождётся свободного места на складе.`
-      : 'Куча уже вывезена.');
+    if (!pile) addNote('Куча уже вывезена или очищена.');
+    else {
+      const amount = stockpileSelectionAmount(pile);
+      if (amount > 0) {
+        addButton(`Убрать ресурсы · ${amount} ед.`, () => showStockpileClearConfirmation(pile.id), false, 'clear-stockpile');
+        addNote(`${amount} ед. ${resourceLabelGenitive(pile.resource)} остаются здесь, пока их физически не заберут. Перевозка дождётся свободного места на складе.`);
+      } else if (isLooseMaterial(pile)) addNote('Свободная куча пуста; её объект уже убран.');
+      else addNote('Куча источника пуста. Само дерево или источник породы сохранён.');
+    }
   }
   if (!worldActions.hidden) worldActionButtons.append(buttonList);
 }
@@ -1909,6 +2094,7 @@ async function resumeSettlement(): Promise<void> {
   }
   if (resumePromise) return resumePromise;
   catchingUp = true;
+  if (!appBootReady) publishBootStage('restore', 'Восстановление поселения', 'Проверяем сохранение и продолжаем с последней записи…');
   const status = $('catchup-status');
   status.textContent = 'Поселение догоняет время отсутствия: 0%';
   status.hidden = false;
@@ -1917,6 +2103,7 @@ async function resumeSettlement(): Promise<void> {
       const report = await catchUpSettlement(simulation, Date.now(), {
         progress: (fraction) => {
           status.textContent = `Поселение догоняет время отсутствия: ${Math.round(fraction * 100)}%`;
+          if (!appBootReady) publishBootStage('catchup', 'Расчёт времени отсутствия', 'Обновляем жителей, добычу и постройки…', fraction * 100);
         },
         checkpoint: () => { persistWorld(); }
       });
@@ -1932,6 +2119,7 @@ async function resumeSettlement(): Promise<void> {
       runtimeDiagnostics.record({ type: 'simulation-step-error', errorType: safeErrorType(error),
         loopScheduled: frameScheduled, operation: 'offline-catch-up' });
       showToast('Не удалось досчитать время отсутствия. Сохранение оставлено без сброса; повторите запуск.', 'error');
+      if (!appBootReady) appBootFailure = 'Не удалось завершить расчёт времени отсутствия. Сохранение не сброшено; экспортируйте копию и повторите запуск.';
       showRuntimeRecovery('simulation-error');
     }
   })().finally(() => {
@@ -2013,6 +2201,7 @@ function frame(now: number): void {
   try {
     const dt = Math.min((now - lastFrame) / 1000, 0.1);
     lastFrame = now;
+    persistLoopDiagnostic(now);
     if (saveNeedsRecovery || document.visibilityState !== 'visible' || catchingUp) return;
     const stepStartedAt = performance.now();
     simulation.step(dt);
@@ -2070,11 +2259,44 @@ catch (error) {
   runtimeDiagnostics.record({ type: 'ui-update-error', errorType: safeErrorType(error), loopScheduled: false,
     operation: 'ui-update' });
   showRuntimeRecovery('ui-error');
+  appBootFailure = 'Не удалось подготовить интерфейс поселения. Сохранение не удалено; его можно экспортировать и попробовать снова.';
 }
 if (saved) showToast('Поселение восстановлено из сохранения.');
 else showToast('Назначь Илью лесорубом, затем выбери каменщика и строителя.');
 scheduleFrame();
-void resumeSettlement();
+
+async function completeApplicationBoot(): Promise<void> {
+  try {
+    await firstSceneRender;
+    if (appBootFailure || fatalRuntime) {
+      failApplicationBoot(appBootFailure ?? 'Не удалось отобразить игровую сцену. Экспорт сохранения доступен на этом экране.');
+      return;
+    }
+    if (saveNeedsRecovery) {
+      catchingUp = false;
+      $('catchup-status').hidden = true;
+    } else {
+      await resumeSettlement();
+    }
+    if (appBootFailure || fatalRuntime) {
+      failApplicationBoot(appBootFailure ?? 'Игра остановилась во время восстановления. Сохранение не сброшено.');
+      return;
+    }
+    updateUI();
+    appBootReady = true;
+    updateRuntimeDiagnosticState({
+      lastLoop: {
+        at: new Date().toISOString(), frameScheduled, simulationHeartbeat: null,
+        sceneHeartbeat: null, catchingUp, panelOpen: false, visibility: document.visibilityState
+      }
+    });
+    window.dispatchEvent(new Event('avanpost:gameplay-ready'));
+    void verifyOfflineReadiness();
+  } catch (error) {
+    failApplicationBoot(`Не удалось завершить запуск (${safeErrorType(error)}). Сохранение не изменено; повторите попытку или экспортируйте копию.`);
+  }
+}
+void completeApplicationBoot();
 
 window.addEventListener('beforeunload', persistWorld);
 window.addEventListener('pagehide', persistWorld);

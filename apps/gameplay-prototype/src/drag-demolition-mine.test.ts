@@ -41,6 +41,70 @@ function addWarehouse(world: PrototypeWorld, storeId: string, column: number): P
 }
 
 describe('drag assignment, warehouse demolition, and independent mines', () => {
+  it('clears one selected ground pile, releases unpicked routes, and preserves cargo and source objects', () => {
+    const world = createNewWorld();
+    const mineA = addMine(world, 'mine-clear-a', 5);
+    const mineB = addMine(world, 'mine-clear-b', 7);
+    world.mineLayoutVersion = 1;
+    const simulation = new PrototypeSimulation(world);
+    const looseA = { id: 'pile-clear-a', sourceId: 'manual-return', resource: 'ore' as const,
+      x: 1800, amount: 10, capacity: 10 };
+    const looseAOverflow = { id: 'pile-clear-a-overflow', sourceId: 'manual-return', resource: 'ore' as const,
+      x: 1800, amount: 4, capacity: 10 };
+    const looseB = { id: 'pile-clear-b', sourceId: 'manual-return', resource: 'ore' as const,
+      x: 1950, amount: 3, capacity: 10 };
+    world.stockpiles.push(looseA, looseAOverflow, looseB);
+    const unpickedHauler = world.residents[0]!;
+    Object.assign(unpickedHauler, { role: 'hauler', mode: 'moving', pickupStockpileId: looseA.id,
+      pickupAmount: 6, logisticsRequestId: 'request-clear-unpicked', targetX: looseA.x,
+      targetY: WORLD.groundY, targetStoreId: world.stores[0]!.id });
+    world.logisticsRequests.push({
+      id: 'request-clear-unpicked', sequence: world.nextRequestSequence++, createdAt: world.elapsedSeconds,
+      initiatorId: unpickedHauler.id, type: 'PICKUP_RESOURCE', resource: 'ore', amount: 6,
+      pickupStockpileId: looseA.id, pickupStoreId: null, destinationStoreId: world.stores[0]!.id,
+      destinationSiteId: null, status: 'assigned', assignedHaulerId: unpickedHauler.id
+    });
+    const loadedHauler = world.residents[1]!;
+    Object.assign(loadedHauler, { role: 'hauler', mode: 'carrying', cargo: 'ore', cargoAmount: 2,
+      logisticsRequestId: 'request-clear-loaded', targetStoreId: world.stores[0]!.id,
+      targetX: world.stores[0]!.x, targetY: WORLD.groundY });
+    world.logisticsRequests.push({
+      id: 'request-clear-loaded', sequence: world.nextRequestSequence++, createdAt: world.elapsedSeconds,
+      initiatorId: loadedHauler.id, type: 'PICKUP_RESOURCE', resource: 'ore', amount: 2,
+      pickupStockpileId: looseAOverflow.id, pickupStoreId: null, destinationStoreId: world.stores[0]!.id,
+      destinationSiteId: null, status: 'in_progress', assignedHaulerId: loadedHauler.id
+    });
+    const naturalPile = world.stockpiles.find((pile) => pile.sourceId === 'ore')!;
+    naturalPile.amount = 7;
+    const minePileA = world.stockpiles.find((pile) => pile.sourceId === mineStockpileSourceId(mineA.id))!;
+    const minePileB = world.stockpiles.find((pile) => pile.sourceId === mineStockpileSourceId(mineB.id))!;
+    minePileA.amount = 5;
+    minePileB.amount = 9;
+    const before = simulation.totals().ore;
+
+    expect(simulation.clearStockpile(looseA.id)).toEqual({ ok: true, resource: 'ore', amount: 14, removed: true });
+    expect(world.stockpiles.some((pile) => pile.id === looseA.id || pile.id === looseAOverflow.id)).toBe(false);
+    expect(world.stockpiles.find((pile) => pile.id === looseB.id)?.amount).toBe(3);
+    expect(world.logisticsRequests.find((request) => request.id === 'request-clear-unpicked')?.status).toBe('cancelled');
+    expect(unpickedHauler).toMatchObject({ cargo: null, pickupStockpileId: null, logisticsRequestId: null, mode: 'idle' });
+    expect(world.logisticsRequests.find((request) => request.id === 'request-clear-loaded')?.status).toBe('in_progress');
+    expect(loadedHauler).toMatchObject({ cargo: 'ore', cargoAmount: 2, targetStoreId: world.stores[0]!.id });
+    expect(simulation.totals().ore).toBe(before - 14);
+
+    expect(simulation.clearStockpile(naturalPile.id)).toEqual({ ok: true, resource: 'ore', amount: 7, removed: false });
+    expect(world.stockpiles.find((pile) => pile.id === naturalPile.id)).toMatchObject({ sourceId: 'ore', amount: 0 });
+    expect(world.stockpiles.find((pile) => pile.id === minePileA.id)).toMatchObject({ amount: 5 });
+    expect(world.stockpiles.find((pile) => pile.id === minePileB.id)).toMatchObject({ amount: 9 });
+    expect(simulation.clearStockpile(minePileA.id)).toEqual({ ok: true, resource: 'ore', amount: 5, removed: false });
+    expect(world.stockpiles.find((pile) => pile.id === minePileA.id)).toMatchObject({
+      sourceId: mineStockpileSourceId(mineA.id), amount: 0
+    });
+    expect(world.stockpiles.find((pile) => pile.id === minePileB.id)?.amount).toBe(9);
+    expect(world.stockpiles.every((pile) => pile.amount >= 0)).toBe(true);
+    expect(simulation.totals().ore).toBeGreaterThanOrEqual(0);
+    expect(parseSavedWorld(JSON.stringify(world))?.stockpiles.find((pile) => pile.id === minePileA.id)?.amount).toBe(0);
+  });
+
   it('keeps each dragged builder on the selected construction site across reload', () => {
     const world = createNewWorld();
     world.sites.push(

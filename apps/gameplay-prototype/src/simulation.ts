@@ -2510,6 +2510,59 @@ export class PrototypeSimulation {
     return { ok: true, wood, ore };
   }
 
+  clearStockpile(pileId: string):
+    | { ok: true; resource: Resource; amount: number; removed: boolean }
+    | { ok: false; reason: string } {
+    const selected = this.world.stockpiles.find((candidate) => candidate.id === pileId);
+    if (!selected) return { ok: false, reason: 'Эта куча больше не существует.' };
+
+    // Several overflow batches can share one rendered loose-material pile.
+    // Clear only that visible group, while source piles remain attached to trees/mines.
+    const group = isLooseMaterial(selected)
+      ? this.world.stockpiles.filter((candidate) => isLooseMaterial(candidate) &&
+        candidate.resource === selected.resource && candidate.x === selected.x)
+      : [selected];
+    const amount = group.reduce((sum, pile) => sum + Math.max(0, Number.isFinite(pile.amount) ? pile.amount : 0), 0);
+    if (amount <= 0) return { ok: false, reason: 'В этой куче больше нет ресурсов.' };
+
+    const groupIds = new Set(group.map((pile) => pile.id));
+    for (const request of this.world.logisticsRequests) {
+      if (!groupIds.has(request.pickupStockpileId ?? '') || ['completed', 'cancelled'].includes(request.status)) continue;
+      const carrier = this.world.residents.find((person) => person.logisticsRequestId === request.id ||
+        person.id === request.assignedHaulerId);
+      if (carrier?.cargo) continue; // A picked load belongs to its carrier, not to the ground pile.
+      request.status = 'cancelled';
+      request.assignedHaulerId = null;
+      if (carrier) {
+        carrier.logisticsRequestId = null;
+        this.clearHaulerRoute(carrier);
+        carrier.mode = 'idle';
+        carrier.blockedReason = null;
+        carrier.task = 'Куча удалена; выбирает новую задачу';
+      }
+    }
+    for (const person of this.world.residents) {
+      if (person.cargo || !person.pickupStockpileId || !groupIds.has(person.pickupStockpileId)) continue;
+      const request = this.requestById(person.logisticsRequestId);
+      if (request && request.status !== 'completed' && request.status !== 'cancelled') {
+        request.status = 'cancelled';
+        request.assignedHaulerId = null;
+      }
+      person.logisticsRequestId = null;
+      this.clearHaulerRoute(person);
+      person.mode = 'idle';
+      person.blockedReason = null;
+      person.task = 'Куча удалена; выбирает новую задачу';
+    }
+
+    for (const pile of group) pile.amount = 0;
+    const removed = group.every(isLooseMaterial);
+    if (removed) this.world.stockpiles = this.world.stockpiles.filter((pile) => !groupIds.has(pile.id));
+    this.refreshLogisticsRequests();
+    this.onChange(`Уничтожено ${amount} ед. ${resourceLabelGenitive(selected.resource)}; грузы в руках жителей сохранены.`);
+    return { ok: true, resource: selected.resource, amount, removed };
+  }
+
   private cancelUnpickedStorePickups(storeId: string): void {
     const replan = new Set<string>();
     for (const request of this.world.logisticsRequests) {

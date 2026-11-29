@@ -9,12 +9,22 @@
     <link rel="icon" type="image/png" sizes="32x32" href="%BASE_URL%icons/favicon-32.png" />
     <link rel="apple-touch-icon" href="%BASE_URL%icons/apple-touch-icon.png" />
     <style>
+      html:not(.boot-complete) .game-shell { visibility: hidden; }
+      html.boot-complete .game-shell { visibility: visible; }
       #boot-recovery[hidden] { display: none; }
-      #boot-recovery { position: fixed; z-index: 10000; inset: 0; display: grid; place-items: center; padding: 24px; color: #f8f7e9; background: #142019ee; font: 16px/1.5 system-ui, sans-serif; }
+      #boot-recovery { position: fixed; z-index: 10000; inset: 0; display: grid; place-items: center; padding: 24px; color: #f8f7e9; background: #142019; font: 16px/1.5 system-ui, sans-serif; }
       #boot-recovery section { width: min(440px, 100%); padding: 24px; border: 1px solid #657c67; border-radius: 16px; background: #23372b; box-shadow: 0 18px 60px #0008; }
-      #boot-recovery h1 { margin: 0 0 10px; font-size: 22px; }
+      #boot-recovery h1 { margin: 0 0 10px; font-size: 24px; }
+      #boot-recovery .boot-kicker { margin: 0 0 4px; color: #c6d2b7; font-size: 12px; font-weight: 800; letter-spacing: .14em; text-transform: uppercase; }
+      #boot-recovery .boot-progress { height: 8px; margin: 18px 0; overflow: hidden; border-radius: 8px; background: #405342; }
+      #boot-recovery .boot-progress span { display: block; width: 35%; height: 100%; border-radius: inherit; background: #d5bd80; animation: boot-progress 1.3s ease-in-out infinite alternate; }
+      #boot-recovery[data-state="catchup"] .boot-progress span { width: var(--boot-progress, 0%); animation: none; }
+      #boot-recovery[data-state="error"] .boot-progress span { width: 100%; animation: none; background: #d9826c; }
+      @keyframes boot-progress { from { transform: translateX(-20%); } to { transform: translateX(210%); } }
       #boot-recovery p { margin: 10px 0; }
+      #boot-recovery #boot-recovery-message { color: #ffe0bd; }
       #boot-recovery button { min-height: 46px; margin: 10px 8px 0 0; padding: 10px 16px; border: 0; border-radius: 10px; color: #1e2a25; background: #f2e8ca; font: 700 15px system-ui, sans-serif; }
+      #boot-recovery button[hidden] { display: none; }
       #boot-noscript { padding: 18px; color: #fff; background: #662d22; font: 16px/1.5 system-ui, sans-serif; }
     </style>
     <title>Аванпост</title>
@@ -142,6 +152,7 @@
           <button id="new-game" class="quiet-button" type="button">Новая игра</button>
           <button id="export-save" class="quiet-button" type="button">Экспортировать сохранение</button>
           <button id="export-runtime-diagnostics" class="quiet-button" type="button">Экспортировать диагностику</button>
+          <p id="offline-cache-status" class="selection-detail" role="status" hidden></p>
           <button id="import-save" class="quiet-button" type="button">Импортировать JSON</button>
           <input id="import-save-file" type="file" accept=".json,application/json" hidden />
           <button id="install-app" class="quiet-button" type="button" hidden>Установить приложение</button>
@@ -166,49 +177,148 @@
         <span>Чтобы установить: нажмите «Поделиться» → «На экран Домой».</span>
         <button id="ios-install-dismiss" class="quiet-button" type="button">Понятно</button>
       </aside>
+      </main>
       <noscript><div id="boot-noscript">Для запуска AVANPOST требуется включённый JavaScript. Сохранение на этом устройстве не изменено.</div></noscript>
-      <aside id="boot-recovery" hidden role="alert" aria-live="assertive">
+      <aside id="boot-recovery" role="status" aria-live="polite" data-state="loading" aria-busy="true">
         <section>
-          <h1 id="boot-recovery-title">Не удалось запустить игру</h1>
-          <p id="boot-recovery-message">Сохранение на этом устройстве не удалено. Проверьте соединение и повторите попытку.</p>
-          <button id="boot-retry" type="button">Повторить попытку</button>
-          <button id="boot-continue" type="button" hidden>Продолжить без ресурса</button>
+          <p class="boot-kicker">Аванпост</p>
+          <h1 id="boot-recovery-title">Запуск приложения</h1>
+          <p id="boot-stage">Проверяем экран и загружаем игровые файлы…</p>
+          <div id="boot-progress-indicator" class="boot-progress" role="progressbar" aria-label="Загрузка игры"><span></span></div>
+          <p id="boot-catchup" hidden></p>
+          <p id="boot-recovery-message" hidden></p>
+          <button id="boot-retry" type="button" hidden>Повторить запуск</button>
+          <button id="boot-export-save" type="button">Экспортировать сохранение</button>
+          <button id="boot-export-diagnostics" type="button">Экспортировать диагностику</button>
         </section>
       </aside>
       <script>
         (() => {
           const panel = document.getElementById('boot-recovery');
+          const title = document.getElementById('boot-recovery-title');
+          const stage = document.getElementById('boot-stage');
           const message = document.getElementById('boot-recovery-message');
+          const catchup = document.getElementById('boot-catchup');
+          const progress = document.getElementById('boot-progress-indicator');
           const retry = document.getElementById('boot-retry');
-          const proceed = document.getElementById('boot-continue');
+          const exportSave = document.getElementById('boot-export-save');
+          const exportDiagnostics = document.getElementById('boot-export-diagnostics');
           let ready = false;
-          let resourceFailed = false;
-          const showBootFailure = () => {
+          let failed = false;
+          let slowTimer;
+          const downloadJson = async (data, name) => {
+            const file = new File([JSON.stringify(data, null, 2)], name, { type: 'application/json' });
+            if (typeof navigator.share === 'function' && typeof navigator.canShare === 'function' && navigator.canShare({ files: [file] })) {
+              await navigator.share({ files: [file], title: 'Аванпост' });
+              return;
+            }
+            const url = URL.createObjectURL(file);
+            const link = document.createElement('a');
+            link.href = url;
+            link.download = name;
+            link.click();
+            window.setTimeout(() => URL.revokeObjectURL(url), 60000);
+          };
+          const showBootFailure = (reason) => {
             if (ready) return;
+            failed = true;
+            panel.dataset.state = 'error';
+            panel.setAttribute('role', 'alert');
+            panel.setAttribute('aria-live', 'assertive');
+            panel.removeAttribute('aria-busy');
+            title.textContent = 'Не удалось запустить игру';
+            stage.textContent = 'Сохранение на этом устройстве не удалено.';
+            message.textContent = reason;
+            message.hidden = false;
+            catchup.hidden = true;
+            retry.hidden = false;
             panel.hidden = false;
           };
           window.addEventListener('error', (event) => {
             const source = event.target;
-            if (event instanceof ErrorEvent || source instanceof HTMLScriptElement || source instanceof HTMLLinkElement) showBootFailure();
+            if (event instanceof ErrorEvent) showBootFailure('Не удалось загрузить или выполнить код игры. Проверьте соединение и повторите запуск.');
+            else if (source instanceof HTMLScriptElement) showBootFailure('Не удалось загрузить исполняемый файл игры. Проверьте соединение и повторите запуск.');
+            else if (source instanceof HTMLLinkElement && source.relList.contains('stylesheet')) {
+              showBootFailure('Не удалось загрузить стили игры. Проверьте соединение и повторите запуск.');
+            }
           }, true);
-          window.addEventListener('unhandledrejection', showBootFailure);
-          window.addEventListener('avanpost:asset-error', () => {
-            resourceFailed = true;
-            message.textContent = 'Один игровой ресурс недоступен. Сохранение не затронуто; можно повторить загрузку или продолжить без него.';
-            proceed.hidden = false;
-            panel.hidden = false;
+          window.addEventListener('avanpost:boot-stage', (event) => {
+            if (ready || failed) return;
+            const detail = event.detail || {};
+            if (detail.stage === 'catchup') {
+              panel.dataset.state = 'catchup';
+              const percent = Math.max(0, Math.min(100, Number(detail.percent) || 0));
+              progress.setAttribute('aria-valuemin', '0');
+              progress.setAttribute('aria-valuemax', '100');
+              progress.setAttribute('aria-valuenow', String(percent));
+              panel.style.setProperty('--boot-progress', `${percent}%`);
+              catchup.textContent = `Расчёт времени отсутствия: ${percent}%`;
+              catchup.hidden = false;
+            } else {
+              panel.dataset.state = 'loading';
+              progress.removeAttribute('aria-valuenow');
+              catchup.hidden = true;
+            }
+            if (typeof detail.title === 'string') title.textContent = detail.title;
+            if (typeof detail.message === 'string') stage.textContent = detail.message;
+          });
+          window.addEventListener('avanpost:boot-failure', (event) => {
+            const reason = typeof event.detail?.message === 'string'
+              ? event.detail.message : 'Произошла ошибка загрузки. Проверьте соединение и повторите запуск.';
+            showBootFailure(reason);
           });
           window.addEventListener('avanpost:gameplay-ready', () => {
+            if (failed) return;
             ready = true;
-            window.clearTimeout(timer);
-            if (!resourceFailed) panel.hidden = true;
+            window.clearTimeout(slowTimer);
+            title.textContent = 'Аванпост';
+            stage.textContent = 'Готово. Поселение загружено.';
+            panel.setAttribute('aria-busy', 'false');
+            document.documentElement.classList.add('boot-complete');
+            window.setTimeout(() => { panel.hidden = true; }, 120);
           }, { once: true });
           retry.addEventListener('click', () => {
             retry.disabled = true;
+            retry.textContent = 'Перезапуск…';
             window.location.reload();
           });
-          proceed.addEventListener('click', () => { panel.hidden = true; });
-          const timer = window.setTimeout(showBootFailure, 15000);
+          exportSave.addEventListener('click', async () => {
+            try {
+              const raw = localStorage.getItem('avanpost:gameplay-prototype:v01');
+              if (raw === null) {
+                message.textContent = 'На этом устройстве пока нет сохранения для экспорта.';
+                message.hidden = false;
+                return;
+              }
+              await downloadJson({ key: 'avanpost:gameplay-prototype:v01', exportedAt: new Date().toISOString(), raw }, 'avanpost-save-recovery.json');
+              stage.textContent = 'Копия локального сохранения подготовлена. Исходное сохранение не менялось.';
+            } catch {
+              message.textContent = 'Браузер не разрешил экспортировать сохранение. Исходное сохранение не изменялось.';
+              message.hidden = false;
+            }
+          });
+          exportDiagnostics.addEventListener('click', async () => {
+            try {
+              const read = (key) => { try { return localStorage.getItem(key); } catch { return null; } };
+              await downloadJson({
+                exportedAt: new Date().toISOString(),
+                runtime: read('avanpost:runtime-diagnostics:v1'),
+                lastState: read('avanpost:runtime-diagnostics:last-state:v1'),
+                build: document.documentElement.dataset.build || null,
+                userAgent: navigator.userAgent
+              }, 'avanpost-runtime-diagnostics.json');
+              stage.textContent = 'Копия диагностики подготовлена.';
+            } catch {
+              message.textContent = 'Не удалось подготовить файл диагностики.';
+              message.hidden = false;
+            }
+          });
+          slowTimer = window.setTimeout(() => {
+            if (ready || panel.dataset.state === 'error') return;
+            message.textContent = 'Загрузка занимает дольше обычного. Проверьте соединение; сохранение не потеряно.';
+            message.hidden = false;
+            retry.hidden = false;
+          }, 15000);
         })();
       </script>
       <dialog id="new-game-dialog" class="confirm-dialog">
@@ -273,7 +383,16 @@
           </div>
         </form>
       </dialog>
-    </main>
+      <dialog id="clear-stockpile-dialog" class="confirm-dialog" aria-labelledby="clear-stockpile-title" aria-describedby="clear-stockpile-details">
+        <form method="dialog">
+          <h2 id="clear-stockpile-title">Убрать ресурсы?</h2>
+          <p id="clear-stockpile-details" class="demolition-confirm-details"></p>
+          <div class="dialog-actions">
+            <button id="cancel-stockpile-clear" class="quiet-button" value="cancel">Отмена</button>
+            <button id="confirm-stockpile-clear" class="danger-button" type="button">Удалить ресурсы</button>
+          </div>
+        </form>
+      </dialog>
     <script type="module" src="/src/main.ts"></script>
   </body>
 </html>

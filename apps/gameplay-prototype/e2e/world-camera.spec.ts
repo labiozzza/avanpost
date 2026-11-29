@@ -342,12 +342,52 @@ async function touchSwipe(
   await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
 }
 
+async function emptyWorldTouchPoint(page: Page, fingerRadius = 0): Promise<{ x: number; y: number }> {
+  return page.locator('#world-scene canvas').evaluate((element, fingerRadius) => {
+    const canvas = element as HTMLCanvasElement;
+    const bounds = canvas.getBoundingClientRect();
+    const view = JSON.parse(canvas.dataset.worldView ?? '{}') as { x: number; y: number };
+    const zoom = Number(canvas.dataset.cameraZoom);
+    const objectBounds = JSON.parse(canvas.dataset.objectBounds ?? '{}') as {
+      warehouse: { left: number; right: number; top: number; bottom: number } | null;
+      residents: Array<{ left: number; right: number; top: number; bottom: number }>;
+    };
+    const objects = [objectBounds.warehouse, ...objectBounds.residents].filter(Boolean).map((object) => ({
+      left: bounds.left + (object!.left - view.x) * zoom,
+      right: bounds.left + (object!.right - view.x) * zoom,
+      top: bounds.top + (object!.top - view.y) * zoom,
+      bottom: bounds.top + (object!.bottom - view.y) * zoom
+    }));
+    const labels = JSON.parse(canvas.dataset.labelScreenBounds ?? '[]') as Array<{
+      x: number; y: number; width: number; height: number
+    }>;
+    const overlays = ['.hud-top', '.action-dock', '#control-panel:not([hidden])']
+      .map((selector) => document.querySelector<HTMLElement>(selector))
+      .filter((overlay): overlay is HTMLElement => Boolean(overlay))
+      .map((overlay) => overlay.getBoundingClientRect());
+    const intersects = (rect: { left: number; right: number; top: number; bottom: number }, point: { x: number; y: number }) =>
+      point.x >= rect.left && point.x <= rect.right && point.y >= rect.top && point.y <= rect.bottom;
+    for (const yFraction of [0.36, 0.29, 0.43, 0.5]) {
+      for (const xFraction of [0.12, 0.88, 0.24, 0.76, 0.36, 0.64]) {
+        const point = { x: bounds.left + bounds.width * xFraction, y: bounds.top + bounds.height * yFraction };
+        if (point.x - fingerRadius < bounds.left + 1 || point.x + fingerRadius > bounds.right - 1) continue;
+        const labelRects = labels.map((label) => ({ left: label.x, right: label.x + label.width,
+          top: label.y, bottom: label.y + label.height }));
+        if ([...objects, ...labelRects].some((rect) => intersects(rect, point)) ||
+            overlays.some((rect) => intersects(rect, point))) continue;
+        return point;
+      }
+    }
+    throw new Error('Could not find an empty world point away from residents, buildings, labels, and UI panels.');
+  }, fingerRadius);
+}
+
 async function pinchByScale(
   cdp: CdpSession,
   center: { x: number; y: number },
-  scale: number
+  scale: number,
+  halfDistance = 45
 ): Promise<void> {
-  const halfDistance = 45;
   await cdp.send('Input.dispatchTouchEvent', {
     type: 'touchStart',
     touchPoints: [
@@ -355,6 +395,7 @@ async function pinchByScale(
       { id: 2, x: center.x + halfDistance, y: center.y }
     ]
   });
+  await new Promise((resolveFrame) => setTimeout(resolveFrame, 16));
   await cdp.send('Input.dispatchTouchEvent', {
     type: 'touchMove',
     touchPoints: [
@@ -362,7 +403,9 @@ async function pinchByScale(
       { id: 2, x: center.x + halfDistance * scale, y: center.y }
     ]
   });
+  await new Promise((resolveFrame) => setTimeout(resolveFrame, 16));
   await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+  await new Promise((resolveFrame) => setTimeout(resolveFrame, 16));
 }
 
 async function expectCameraInsideWorld(page: Page): Promise<void> {
@@ -561,15 +604,12 @@ test('responsive scenes, camera gestures, pinch zoom, and contextual UI', async 
 
     const box = await canvas.boundingBox();
     expect(box).not.toBeNull();
-    const center = {
-      x: box!.x + Math.round(box!.width / 2),
-      y: box!.y + Math.round(box!.height * 0.52)
-    };
+    const emptyPoint = await emptyWorldTouchPoint(page);
     const cdp = await context.newCDPSession(page);
     await cdp.send('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 2 });
     const initial = await cameraState(page);
     await saveScreenshot(page, `camera-touch-before-${viewport.name}`);
-    await touchSwipe(cdp, center, { x: center.x, y: center.y - 100 });
+    await touchSwipe(cdp, emptyPoint, { x: emptyPoint.x, y: emptyPoint.y - 100 });
     const afterUp = await cameraState(page);
     expect(afterUp.y).toBeGreaterThan(initial.y);
     await expect.poll(async () => Number(await canvas.getAttribute('data-ground-screen-ratio')))
@@ -578,7 +618,7 @@ test('responsive scenes, camera gestures, pinch zoom, and contextual UI', async 
     await expectNoLabelOverlaps(canvas);
     await expectLabelsWithinSafeArea(canvas);
     await saveScreenshot(page, `camera-touch-up-${viewport.name}`);
-    await touchSwipe(cdp, center, { x: center.x, y: center.y + 100 });
+    await touchSwipe(cdp, emptyPoint, { x: emptyPoint.x, y: emptyPoint.y + 100 });
     const afterDown = await cameraState(page);
     expect(afterDown.y).toBeLessThan(afterUp.y);
     const returnedGroundRatio = Number(await canvas.getAttribute('data-ground-screen-ratio'));
@@ -589,6 +629,17 @@ test('responsive scenes, camera gestures, pinch zoom, and contextual UI', async 
     await saveScreenshot(page, `camera-touch-down-${viewport.name}`);
 
     if (viewport.name === 'modern-iphone') {
+      const resident = metrics.objectBounds.residents[0]!;
+      const residentPoint = await screenPointForWorld(page,
+        (resident.left + resident.right) / 2, (resident.top + resident.bottom) / 2);
+      const beforeResidentDrag = await cameraState(page);
+      await touchSwipe(cdp, residentPoint, { x: residentPoint.x + 60, y: residentPoint.y - 36 });
+      await expect.poll(async () => cameraState(page)).toMatchObject(beforeResidentDrag);
+      await expect(canvas).not.toHaveAttribute('data-resident-drag-id', /.+/);
+    }
+
+    if (viewport.name === 'modern-iphone') {
+      const center = { x: emptyPoint.x, y: emptyPoint.y };
       await touchSwipe(cdp, center, { x: center.x - 100, y: center.y });
       const afterLeft = await cameraState(page);
       expect(afterLeft.x).toBeGreaterThan(afterDown.x);
@@ -617,15 +668,8 @@ test('responsive scenes, camera gestures, pinch zoom, and contextual UI', async 
       await expectPanoramaCoversWorld(page);
       await saveScreenshot(page, 'camera-touch-return-settlement');
 
-      await cdp.send('Input.dispatchTouchEvent', {
-        type: 'touchStart',
-        touchPoints: [{ id: 1, x: center.x - 45, y: center.y }, { id: 2, x: center.x + 45, y: center.y }]
-      });
-      await cdp.send('Input.dispatchTouchEvent', {
-        type: 'touchMove',
-        touchPoints: [{ id: 1, x: center.x - 85, y: center.y }, { id: 2, x: center.x + 85, y: center.y }]
-      });
-      await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+      const pinchInCenter = await emptyWorldTouchPoint(page, 85);
+      await pinchByScale(cdp, pinchInCenter, 170 / 90);
       await expect.poll(async () => (await cameraState(page)).zoom).toBeGreaterThan(initial.zoom + 0.1);
       const zoomCenterBefore = await canvas.evaluate((element) => {
         const view = JSON.parse((element as HTMLCanvasElement).dataset.worldView ?? '{}') as {
@@ -635,15 +679,8 @@ test('responsive scenes, camera gestures, pinch zoom, and contextual UI', async 
       });
       await saveScreenshot(page, 'camera-zoom-in');
       const zoomedIn = await cameraState(page);
-      await cdp.send('Input.dispatchTouchEvent', {
-        type: 'touchStart',
-        touchPoints: [{ id: 1, x: center.x - 85, y: center.y }, { id: 2, x: center.x + 85, y: center.y }]
-      });
-      await cdp.send('Input.dispatchTouchEvent', {
-        type: 'touchMove',
-        touchPoints: [{ id: 1, x: center.x - 50, y: center.y }, { id: 2, x: center.x + 50, y: center.y }]
-      });
-      await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+      const pinchOutCenter = await emptyWorldTouchPoint(page, 85);
+      await pinchByScale(cdp, pinchOutCenter, 100 / 170, 85);
       await expect.poll(async () => (await cameraState(page)).zoom).toBeLessThan(zoomedIn.zoom - 0.1);
       const zoomCenterAfter = await canvas.evaluate((element) => {
         const view = JSON.parse((element as HTMLCanvasElement).dataset.worldView ?? '{}') as {
@@ -663,27 +700,10 @@ test('responsive scenes, camera gestures, pinch zoom, and contextual UI', async 
       // dispatchTouchEvent API requires touchEnd to contain no points, so
       // partial-finger release/rebase is covered by CameraGestureController
       // unit tests rather than misrepresented as a native browser gesture.
-      const repeatedPinchCenter = {
-        x: box!.x + box!.width * 0.5,
-        y: box!.y + box!.height * 0.48
-      };
+      const repeatedPinchCenter = await emptyWorldTouchPoint(page, 70);
       const beforeRepeatedPinch = await cameraState(page);
-      await cdp.send('Input.dispatchTouchEvent', {
-        type: 'touchStart',
-        touchPoints: [
-          { id: 31, x: repeatedPinchCenter.x - 45, y: repeatedPinchCenter.y },
-          { id: 32, x: repeatedPinchCenter.x + 45, y: repeatedPinchCenter.y }
-        ]
-      });
-      await cdp.send('Input.dispatchTouchEvent', {
-        type: 'touchMove',
-        touchPoints: [
-          { id: 31, x: repeatedPinchCenter.x - 70, y: repeatedPinchCenter.y },
-          { id: 32, x: repeatedPinchCenter.x + 70, y: repeatedPinchCenter.y }
-        ]
-      });
+      await pinchByScale(cdp, repeatedPinchCenter, 70 / 45);
       await expect.poll(async () => (await cameraState(page)).zoom).toBeGreaterThan(beforeRepeatedPinch.zoom + 0.1);
-      await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
 
       // A fresh one-finger pan after a complete pinch must not jump or be
       // interpreted as a tap inherited from the previous contacts.

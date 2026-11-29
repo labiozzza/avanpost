@@ -51,6 +51,15 @@ assert.doesNotMatch(html, /@vite\/client|\/src\/main\.ts/, 'production HTML must
 assert.match(html, /manifest\.webmanifest/);
 assert.match(html, /apple-mobile-web-app-capable/);
 assert.match(html, /boot-recovery/, 'the HTML shell includes a boot failure action before the game module runs');
+assert.ok(html.indexOf('id="boot-recovery"') > html.indexOf('</main>'),
+  'the boot fallback is outside the hidden game shell so startup failures remain visible');
+assert.match(html, /html:not\(\.boot-complete\)\s*\.game-shell\s*\{\s*visibility:\s*hidden;?\s*\}/,
+  'the HTML fallback prevents an unstyled playable shell before startup completes');
+assert.match(html, /boot-export-save/, 'the minimal HTML shell can export the local save before the game module loads');
+assert.match(html, /boot-export-diagnostics/, 'the minimal HTML shell can export persisted runtime diagnostics');
+assert.match(html, /avanpost:gameplay-ready/, 'the HTML fallback waits for the application readiness signal');
+assert.match(html, /avanpost:boot-failure/, 'the HTML fallback shows concrete startup failures and a manual retry');
+assert.doesNotMatch(html, /setTimeout\(showBootFailure/, 'a delay alone must never be reported as a boot failure');
 
 const scriptPaths = [...html.matchAll(/<script[^>]+src=["']([^"']+\.js(?:\?[^"']*)?)["']/gi)]
   .map((match) => localAssetPath(match[1]));

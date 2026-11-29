@@ -3,9 +3,11 @@ import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { performance } from 'node:perf_hooks';
 import { test, expect, type Page } from '@playwright/test';
+import { LAND_GRID_CONFIG, footprintCenterX } from '../src/land-grid.js';
 import { createNewWorld, STORAGE_KEY, WORLD, type PrototypeWorld } from '../src/simulation.js';
 
-const evidence = resolve(dirname(fileURLToPath(import.meta.url)), '../docs/mobile-ux-catchup-fix');
+const evidence = process.env.PLAYWRIGHT_EVIDENCE_DIR ??
+  resolve(dirname(fileURLToPath(import.meta.url)), '../docs/mobile-ux-catchup-fix');
 const viewports = [
   { name: 'portrait-390x844', width: 390, height: 844 },
   { name: 'landscape-844x390', width: 844, height: 390 },
@@ -13,6 +15,8 @@ const viewports = [
   { name: 'desktop-1366x768', width: 1366, height: 768 },
   { name: 'desktop-1792x828', width: 1792, height: 828 }
 ] as const;
+const TEST_SAWMILL_X = footprintCenterX({ column: 0, row: LAND_GRID_CONFIG.surfaceCellRow },
+  { widthCells: 2, heightCells: 1 });
 
 function freshWorld(): PrototypeWorld {
   const world = createNewWorld();
@@ -134,8 +138,10 @@ test('closing sawmill and placement panels leaves navigation, residents, menu an
   const readySawmill = (await readWorld(page)).buildings.find((building) => building.id === 'ready-sawmill-card')!;
   await tapWorld(page, readySawmill.x, WORLD.groundY - 80);
   await expect(page.locator('#selection-title')).toHaveText('Лесопилка');
+  await capture(page, 'p0-sawmill-card-open');
   await page.locator('#close-panel').click();
   await expect(page.locator('#control-panel')).toBeHidden();
+  await capture(page, 'p0-sawmill-card-closed');
   const cameraBefore = JSON.parse((await page.locator('canvas').getAttribute('data-world-view'))!).x as number;
   const bounds = (await page.locator('canvas').boundingBox())!;
   await page.mouse.move(bounds.x + bounds.width * 0.72, bounds.y + bounds.height * 0.3);
@@ -181,6 +187,294 @@ test('closing sawmill and placement panels leaves navigation, residents, menu an
   await expect(page.locator('#placement-banner')).toBeHidden();
   await expect(page.locator('canvas')).toHaveAttribute('data-scene-heartbeat', /\d+/);
   await capture(page, 'placement-cancel-and-navigation-1366x768');
+});
+
+test('50 real touch cycles after building a sawmill preserve camera, selection, residents and drag input', async ({ browser }) => {
+  test.setTimeout(12 * 60_000);
+  const context = await browser.newContext({
+    viewport: { width: 390, height: 844 },
+    deviceScaleFactor: 1,
+    hasTouch: true
+  });
+  const page = await context.newPage();
+  const world = freshWorld();
+  world.stores[0]!.wood = 75;
+  world.stores[0]!.ore = 40;
+  Object.assign(world.residents[0]!, { role: 'builder', mode: 'idle', task: 'Готов строить' });
+  await seed(page, world);
+  await openGame(page, { width: 390, height: 844 });
+  const canvas = page.locator('#world-scene canvas');
+  const cdp = await page.context().newCDPSession(page);
+  await cdp.send('Emulation.setTouchEmulationEnabled', { enabled: true, maxTouchPoints: 2 });
+
+  const touchTap = async (point: { x: number; y: number }): Promise<void> => {
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ id: 1, ...point }] });
+    await new Promise((resolve) => setTimeout(resolve, 25));
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+    await new Promise((resolve) => setTimeout(resolve, 35));
+  };
+  const touchButton = async (selector: string): Promise<void> => {
+    const button = page.locator(selector);
+    await expect(button, `${selector} is available for touch`).toBeVisible();
+    await button.tap();
+  };
+  const pointForWorld = async (x: number, y: number): Promise<{ x: number; y: number }> =>
+    canvas.evaluate((element, target) => {
+      const targetCanvas = element as HTMLCanvasElement;
+      const bounds = targetCanvas.getBoundingClientRect();
+      const view = JSON.parse(targetCanvas.dataset.worldView ?? '{}') as { x: number; y: number; width: number; height: number };
+      return { x: bounds.left + (target.x - view.x) * bounds.width / view.width,
+        y: bounds.top + (target.y - view.y) * bounds.height / view.height };
+    }, { x, y });
+  const emptyTouchPoint = async (): Promise<{ x: number; y: number }> => canvas.evaluate((element) => {
+    const target = element as HTMLCanvasElement;
+    const bounds = target.getBoundingClientRect();
+    const view = JSON.parse(target.dataset.worldView ?? '{}') as { x: number; y: number };
+    const zoom = Number(target.dataset.cameraZoom);
+    const objects = JSON.parse(target.dataset.objectBounds ?? '{}') as {
+      warehouse: { left: number; right: number; top: number; bottom: number } | null;
+      residents: Array<{ left: number; right: number; top: number; bottom: number }>;
+    };
+    const rectangles = [objects.warehouse, ...objects.residents].filter(Boolean).map((object) => ({
+      left: bounds.left + (object!.left - view.x) * zoom,
+      right: bounds.left + (object!.right - view.x) * zoom,
+      top: bounds.top + (object!.top - view.y) * zoom,
+      bottom: bounds.top + (object!.bottom - view.y) * zoom
+    }));
+    const labels = JSON.parse(target.dataset.labelScreenBounds ?? '[]') as Array<{
+      x: number; y: number; width: number; height: number
+    }>;
+    const obstructions = ['.hud-top', '.action-dock', '#control-panel:not([hidden])']
+      .map((selector) => document.querySelector<HTMLElement>(selector))
+      .filter((overlay): overlay is HTMLElement => Boolean(overlay))
+      .map((overlay) => overlay.getBoundingClientRect());
+    const intersects = (rect: { left: number; right: number; top: number; bottom: number },
+      point: { x: number; y: number }): boolean => point.x >= rect.left && point.x <= rect.right &&
+        point.y >= rect.top && point.y <= rect.bottom;
+    for (const y of [0.4, 0.32, 0.48]) for (const x of [0.5, 0.35, 0.65]) {
+      const point = { x: bounds.left + bounds.width * x, y: bounds.top + bounds.height * y };
+      const labelRects = labels.map((label) => ({ left: label.x, right: label.x + label.width,
+        top: label.y, bottom: label.y + label.height }));
+      if ([...rectangles, ...labelRects].some((rect) => intersects(rect, point)) ||
+          obstructions.some((rect) => intersects(rect, point))) continue;
+      return point;
+    }
+    throw new Error('No empty touch point is available away from residents, labels, and controls.');
+  });
+  const swipe = async (from: { x: number; y: number }, to: { x: number; y: number }, steps = 6): Promise<void> => {
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ id: 1, ...from }] });
+    await new Promise((resolve) => setTimeout(resolve, 16));
+    for (let step = 1; step <= steps; step += 1) {
+      const amount = step / steps;
+      await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ id: 1,
+        x: from.x + (to.x - from.x) * amount, y: from.y + (to.y - from.y) * amount }] });
+      await new Promise((resolve) => setTimeout(resolve, 16));
+    }
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+    await new Promise((resolve) => setTimeout(resolve, 25));
+  };
+  const moveCameraToSawmill = async (): Promise<void> => {
+    for (let attempt = 0; attempt < 12; attempt += 1) {
+      const state = await canvas.evaluate((element) => {
+        const target = element as HTMLCanvasElement;
+        return { view: JSON.parse(target.dataset.worldView ?? '{}') as { x: number; width: number },
+          zoom: Number(target.dataset.cameraZoom), bounds: target.getBoundingClientRect() };
+      });
+      const centerX = state.view.x + state.view.width / 2;
+      const worldDelta = TEST_SAWMILL_X - centerX;
+      if (Math.abs(worldDelta) < state.view.width * 0.2) return;
+      const point = { x: state.bounds.left + state.bounds.width * 0.5, y: state.bounds.top + state.bounds.height * 0.38 };
+      const dx = Math.max(-155, Math.min(155, -worldDelta * state.zoom));
+      await swipe(point, { x: point.x + dx, y: point.y });
+    }
+    const finalView = await canvas.evaluate((element) => JSON.parse((element as HTMLCanvasElement).dataset.worldView ?? '{}') as { x: number; width: number });
+    expect(TEST_SAWMILL_X).toBeGreaterThan(finalView.x - 20);
+    expect(TEST_SAWMILL_X).toBeLessThan(finalView.x + finalView.width + 20);
+  };
+  const advanceOfflineTime = async (seconds: number): Promise<void> => {
+    const nextTime = await page.evaluate(() => Date.now() + 1000);
+    await page.evaluate(() => {
+      Object.defineProperty(document, 'visibilityState', { configurable: true, value: 'hidden' });
+      document.dispatchEvent(new Event('visibilitychange'));
+    });
+    await page.clock.setSystemTime(nextTime + seconds * 1000);
+    await page.evaluate(() => {
+      Object.defineProperty(document, 'visibilityState', { configurable: true, value: 'visible' });
+      document.dispatchEvent(new Event('visibilitychange'));
+    });
+    await expect(page.locator('#catchup-status')).toBeHidden({ timeout: 30_000 });
+  };
+
+  // Build once through the placement UI, then exercise the repeated close and touch flow.
+  await touchButton('#dock-build');
+  await touchButton('#build-sawmill');
+  await moveCameraToSawmill();
+  const placementPoint = await pointForWorld(TEST_SAWMILL_X, WORLD.groundY - 45);
+  await touchTap(placementPoint);
+  await expect(page.locator('#selection-title')).toHaveText('Предпросмотр: лесопилка');
+  await touchButton('#confirm-placement');
+  await expect.poll(async () => (await readWorld(page)).sites.some((site) => site.kind === 'sawmill')).toBe(true);
+  let completed = false;
+  for (let waited = 0; waited < 900 && !completed; waited += 60) {
+    await advanceOfflineTime(60);
+    completed = (await readWorld(page)).buildings.some((building) => building.kind === 'sawmill');
+  }
+  expect(completed, 'the funded sawmill completes through worker delivery and construction').toBe(true);
+  const builtWorld = await readWorld(page);
+  const sawmill = builtWorld.buildings.find((building) => building.kind === 'sawmill')!;
+  const coveredTreeId = sawmill.sourceTreeId!;
+  await expect.poll(async () => {
+    const trees = await canvas.getAttribute('data-trees');
+    return (JSON.parse(trees ?? '[]') as Array<{ id: string; visible: boolean }>).find((tree) => tree.id === coveredTreeId)?.visible;
+  }).toBe(false);
+
+  for (let cycle = 0; cycle < 50; cycle += 1) {
+    const viewport = Math.floor(cycle / 10) % 2 === 0
+      ? { width: 390, height: 844 }
+      : { width: 844, height: 390 };
+    if (cycle % 10 === 0) {
+      await page.setViewportSize(viewport);
+      await expect.poll(async () => canvas.evaluate((element) => (element as HTMLCanvasElement).width)).toBe(viewport.width);
+    }
+    await touchButton('#dock-focus');
+    await moveCameraToSawmill();
+    const pinchScale = cycle % 2 === 0 ? 1.18 : 0.84;
+    const bounds = await canvas.boundingBox();
+    expect(bounds).not.toBeNull();
+    const pinchCenter = { x: bounds!.x + bounds!.width * 0.5, y: bounds!.y + bounds!.height * 0.38 };
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [
+      { id: 1, x: pinchCenter.x - 42, y: pinchCenter.y }, { id: 2, x: pinchCenter.x + 42, y: pinchCenter.y }
+    ] });
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [
+      { id: 1, x: pinchCenter.x - 42 * pinchScale, y: pinchCenter.y },
+      { id: 2, x: pinchCenter.x + 42 * pinchScale, y: pinchCenter.y }
+    ] });
+    await new Promise((resolve) => setTimeout(resolve, 24));
+    await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] });
+
+    await moveCameraToSawmill();
+    const sawmillPoint = await pointForWorld(sawmill.x + 150, WORLD.groundY - 200);
+    await touchTap(sawmillPoint);
+    await expect(page.locator('#selection-title')).toHaveText('Лесопилка');
+    await touchButton('#close-panel');
+    await expect(page.locator('#control-panel')).toBeHidden();
+
+    const empty = await emptyTouchPoint();
+    const cameraBefore = await canvas.evaluate((element) => ({
+      view: JSON.parse((element as HTMLCanvasElement).dataset.worldView ?? '{}') as {
+        x: number; y: number; width: number; height: number
+      },
+      bounds: JSON.parse((element as HTMLCanvasElement).dataset.worldBounds ?? '{}') as {
+        left: number; top: number; right: number; bottom: number
+      }
+    }));
+    const amount = 42;
+    let panTarget: { x: number; y: number };
+    if (cameraBefore.view.x > cameraBefore.bounds.left + 10) panTarget = { x: empty.x + amount, y: empty.y };
+    else if (cameraBefore.view.x + cameraBefore.view.width < cameraBefore.bounds.right - 10) {
+      panTarget = { x: empty.x - amount, y: empty.y };
+    } else if (cameraBefore.view.y > cameraBefore.bounds.top + 10) {
+      panTarget = { x: empty.x, y: empty.y + amount };
+    } else panTarget = { x: empty.x, y: empty.y - amount };
+    await swipe(empty, panTarget);
+    const cameraAfter = await canvas.evaluate((element) => JSON.parse(
+      (element as HTMLCanvasElement).dataset.worldView ?? '{}') as { x: number; y: number });
+    expect(cameraAfter.x !== cameraBefore.view.x || cameraAfter.y !== cameraBefore.view.y,
+      `camera should pan after closing sawmill on touch cycle ${cycle + 1}`).toBe(true);
+
+    await touchButton('#dock-residents');
+    await expect(page.locator('#resident-list-section')).toBeVisible();
+    const firstResident = page.locator('#resident-list .resident-row').first();
+    await expect(firstResident).toBeVisible();
+    await firstResident.tap();
+    await expect(page.locator('#resident-actions')).toBeVisible();
+    await touchButton('#close-panel');
+    await expect(page.locator('#control-panel')).toBeHidden();
+
+    const residentStart = await canvas.evaluate((element) => {
+      const target = element as HTMLCanvasElement;
+      const bounds = target.getBoundingClientRect();
+      const view = JSON.parse(target.dataset.worldView ?? '{}') as { x: number; y: number; width: number; height: number };
+      const residents = JSON.parse(target.dataset.objectBounds ?? '{}').residents as Array<{
+        id: string; left: number; right: number; top: number; bottom: number
+      }>;
+      const resident = residents.find((candidate) => candidate.id === 'r1')!;
+      return { x: bounds.left + ((resident.left + resident.right) / 2 - view.x) * bounds.width / view.width,
+        y: bounds.top + ((resident.top + resident.bottom) / 2 - view.y) * bounds.height / view.height };
+    });
+    const dragTarget = await pointForWorld(sawmill.x, WORLD.groundY - 90);
+    await swipe(residentStart, dragTarget, 8);
+    await expect.poll(async () => (await readWorld(page)).residents.find((person) => person.id === 'r1')?.role)
+      .toBe('woodcutter');
+    await expect(canvas).not.toHaveAttribute('data-resident-drag-id', /.+/);
+  }
+
+  const sawmillAnimation = async (): Promise<{ active: boolean; angle: number; outputAmount: number }> =>
+    canvas.evaluate((element, sawmillId) => {
+      const states = JSON.parse((element as HTMLCanvasElement).dataset.sawmillAnimation ?? '[]') as Array<{
+        id: string; active: boolean; angle: number; outputAmount: number
+      }>;
+      const state = states.find((candidate) => candidate.id === sawmillId);
+      return state ?? { active: false, angle: 0, outputAmount: 0 };
+    }, sawmill.id);
+  await expect.poll(async () => (await sawmillAnimation()).active, { timeout: 30_000 })
+    .toBe(true);
+  const activeAngle = (await sawmillAnimation()).angle;
+  await expect.poll(async () => (await sawmillAnimation()).angle, { timeout: 5_000 })
+    .not.toBe(activeAngle);
+
+  await touchButton('#dock-residents');
+  await page.locator('#resident-list .resident-row').first().tap();
+  await touchButton('#toggle-roles');
+  await touchButton('[data-role="idle"]');
+  await touchButton('#close-panel');
+  await expect.poll(async () => (await readWorld(page)).residents.find((person) => person.id === 'r1')?.role)
+    .toBe('idle');
+  await expect.poll(async () => (await sawmillAnimation()).active).toBe(false);
+  expect((await sawmillAnimation()).angle).toBe(0);
+
+  await touchButton('#dock-residents');
+  await page.locator('#resident-list .resident-row').first().tap();
+  await touchButton('#toggle-roles');
+  await touchButton('[data-role="woodcutter"]');
+  await touchButton('#close-panel');
+  await expect.poll(async () => (await sawmillAnimation()).active, { timeout: 30_000 })
+    .toBe(true);
+  await expect.poll(async () => (await sawmillAnimation()).outputAmount).toBeGreaterThan(0);
+
+  await page.reload();
+  await expect(canvas).toBeVisible();
+  await expect.poll(async () => (await sawmillAnimation()).active, { timeout: 30_000 })
+    .toBe(true);
+  const savedMill = (await readWorld(page)).buildings.find((building) => building.id === sawmill.id)!;
+  expect(savedMill.sourceTreeId).toBe(coveredTreeId);
+  expect((await readWorld(page)).stockpiles.find((pile) => pile.treeId === coveredTreeId)?.capacity).toBe(50);
+
+  // Use an available resident to finish demolition through the visible card.
+  await touchButton('#dock-residents');
+  await page.locator('#resident-list .resident-row').nth(1).tap();
+  await touchButton('#toggle-roles');
+  await touchButton('[data-role="builder"]');
+  await touchButton('#close-panel');
+  await touchTap(await pointForWorld(sawmill.x + 150, WORLD.groundY - 200));
+  await expect(page.locator('#selection-title')).toHaveText('Лесопилка');
+  await touchButton('[data-testid="start-demolition"]');
+  await expect(page.locator('#demolition-dialog')).toBeVisible();
+  await touchButton('#confirm-demolition');
+  await expect.poll(async () => (await readWorld(page)).buildings.find((building) => building.id === sawmill.id)?.demolition?.workerId)
+    .toBeTruthy();
+  await advanceOfflineTime(60);
+  await expect.poll(async () => (await readWorld(page)).buildings.some((building) => building.id === sawmill.id))
+    .toBe(false);
+  await expect.poll(async () => {
+    const trees = JSON.parse((await canvas.getAttribute('data-trees')) ?? '[]') as Array<{
+      id: string; visible: boolean
+    }>;
+    return trees.find((tree) => tree.id === coveredTreeId)?.visible;
+  }).toBe(true);
+  await expect(canvas).toHaveAttribute('data-scene-heartbeat', /\d+/);
+  await cdp.detach();
+  await context.close();
 });
 
 test('resident drag assigns tree, sawmill, ore, active construction and warehouse targets with clear invalid feedback', async ({ page }) => {

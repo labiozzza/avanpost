@@ -85,7 +85,10 @@ interface SiteVisual {
   label: Phaser.GameObjects.Text;
 }
 interface SawmillMechanismVisual {
+  buildingId: string;
+  sourceTreeId: string;
   graphics: Phaser.GameObjects.Graphics;
+  outfeed: Phaser.GameObjects.Image;
   centerX: number;
   centerY: number;
 }
@@ -217,6 +220,7 @@ export class PrototypeScene extends Phaser.Scene {
     this.cancelAllGestures();
   };
   private readonly handleWindowBlur = (): void => this.cancelAllGestures();
+  private hasPublishedFirstFrame = false;
   private readonly handleResize = (size: Phaser.Structs.Size): void => {
     this.cancelAllGestures();
     this.resizeWorld(size.width, size.height);
@@ -228,8 +232,18 @@ export class PrototypeScene extends Phaser.Scene {
   }
 
   preload(): void {
-    this.load.once('loaderror', () => {
-      window.dispatchEvent(new Event('avanpost:asset-error'));
+    window.dispatchEvent(new CustomEvent('avanpost:boot-stage', {
+      detail: { stage: 'game', title: 'Загрузка игры', message: 'Загружаем сцену, жителей и игровые изображения…' }
+    }));
+    this.load.on('loaderror', (file: { key?: string }) => {
+      const key = typeof file?.key === 'string' ? file.key : 'unknown';
+      if (key === 'female-worker') {
+        window.dispatchEvent(new CustomEvent('avanpost:asset-degraded', { detail: { key } }));
+        return;
+      }
+      window.dispatchEvent(new CustomEvent('avanpost:required-asset-error', {
+        detail: { message: `Не удалось загрузить игровой ресурс «${key}». Проверьте соединение; сохранение не затронуто.` }
+      }));
     });
     this.load.image('panorama', `${ASSET}background-panorama.png`);
     this.load.image('geology-atlas', `${ASSET}sideview-geology-atlas.png`);
@@ -269,6 +283,7 @@ export class PrototypeScene extends Phaser.Scene {
     this.panorama = null;
     this.panoramaGeometry = null;
     this.gestures.reset();
+    this.hasPublishedFirstFrame = false;
     this.lastForestNavigationState = '';
     this.game.canvas.dataset.projection = 'side-view';
     this.game.canvas.dataset.terrain = 'layered-cross-section';
@@ -292,6 +307,10 @@ export class PrototypeScene extends Phaser.Scene {
       woodStockpile: 1 / textureAspect('wood-stockpile')
     });
     for (const [texture, prefix] of [['worker', ''], ['female-worker', 'female-']] as const) {
+      if (texture === 'female-worker' && !this.textures.exists(texture) && this.textures.exists('worker')) {
+        const source = this.textures.get('worker').getSourceImage() as HTMLImageElement;
+        this.textures.addSpriteSheet(texture, source, { frameWidth: 192, frameHeight: 224 });
+      }
       for (const [key, frames] of Object.entries(ANIMATIONS)) {
         const animationKey = `${prefix}${key}`;
         if (!this.anims.exists(animationKey)) {
@@ -382,7 +401,6 @@ export class PrototypeScene extends Phaser.Scene {
       this.cancelAllGestures();
     });
     this.resizeWorld(this.scale.width, this.scale.height);
-    window.dispatchEvent(new Event('avanpost:gameplay-ready'));
   }
 
   update(time: number): void {
@@ -403,6 +421,12 @@ export class PrototypeScene extends Phaser.Scene {
       this.publishForestNavigationState();
       this.publishSceneGeometry();
       const now = performance.now();
+      if (!this.hasPublishedFirstFrame) {
+        this.hasPublishedFirstFrame = true;
+        this.game.canvas.dataset.sceneHeartbeat = String(Math.floor(now));
+        this.lastSceneHeartbeatAt = now;
+        window.dispatchEvent(new Event('avanpost:scene-rendered'));
+      }
       if (now - this.lastSceneHeartbeatAt >= 1000) {
         this.game.canvas.dataset.sceneHeartbeat = String(Math.floor(now));
         this.lastSceneHeartbeatAt = now;
@@ -1186,7 +1210,7 @@ export class PrototypeScene extends Phaser.Scene {
       visual.label.destroy();
       this.treeVisuals.delete(id);
     }
-    const states: Array<{ id: string; cellId: number; state: string; stage: string; x: number }> = [];
+    const states: Array<{ id: string; cellId: number; state: string; stage: string; x: number; visible: boolean }> = [];
     for (const tree of trees) {
       let visual = this.treeVisuals.get(tree.id);
       if (!visual) {
@@ -1214,21 +1238,23 @@ export class PrototypeScene extends Phaser.Scene {
       const fallProgress = tree.state === 'falling'
         ? Phaser.Math.Clamp(tree.stateSeconds / PROTOTYPE_CONFIG.trees.fallSeconds, 0, 1) : 0;
       const direction = tree.id.length % 2 === 0 ? 1 : -1;
-      const shake = tree.state === 'mature' && tree.cutProgress > 0
+      const coveredBySawmill = this.simulation.world.buildings.some((building) =>
+        building.kind === 'sawmill' && building.sourceTreeId === tree.id);
+      const shake = !coveredBySawmill && tree.state === 'mature' && tree.cutProgress > 0
         ? Math.sin(performance.now() / 35) * 0.025 : 0;
       const stump = tree.state === 'stump';
       sprite.setTexture(stump ? 'tree-stump' : 'tree')
         .setPosition(tree.x, WORLD.groundY + 5)
         .setDisplaySize(stump ? 104 : ART_SCALE.tree.width * size, stump ? 72 : ART_SCALE.tree.height * size)
-        .setRotation(direction * Math.sin(fallProgress * Math.PI / 2) * 1.18 + shake)
+        .setRotation(coveredBySawmill ? 0 : direction * Math.sin(fallProgress * Math.PI / 2) * 1.18 + shake)
         .setAlpha(tree.state === 'falling' ? Math.max(0.72, 1 - fallProgress * 0.16) : 1)
-        .setVisible(true);
+        .setVisible(!coveredBySawmill);
       const labelText = `${stage}${tree.state === 'mature' && tree.cutProgress > 0
         ? ` · ${Math.floor(tree.cutProgress / PROTOTYPE_CONFIG.trees.cuttingSeconds * 100)}%` : ''}`;
       if (visual.label.text !== labelText) visual.label.setText(labelText);
       visual.label.setPosition(tree.x, WORLD.groundY - (stump ? 50 : 250 * size));
-      visual.label.setVisible(tree.state !== 'mature' || tree.cutProgress > 0);
-      states.push({ id: tree.id, cellId: tree.cellId, state: tree.state, stage, x: tree.x });
+      visual.label.setVisible(!coveredBySawmill && (tree.state !== 'mature' || tree.cutProgress > 0));
+      states.push({ id: tree.id, cellId: tree.cellId, state: tree.state, stage, x: tree.x, visible: !coveredBySawmill });
     }
     this.game.canvas.dataset.trees = JSON.stringify(states);
   }
@@ -1393,12 +1419,17 @@ export class PrototypeScene extends Phaser.Scene {
       const sprite = this.add.image(building.x, WORLD.groundY + 5, 'sawmill-operating')
         .setOrigin(0.5, 1).setDisplaySize(art.width, art.height).setDepth(35);
       const mechanism = this.add.graphics();
+      const outfeed = this.add.image(building.x + 106, WORLD.groundY - 7, 'wood-stockpile')
+        .setOrigin(0.5, 1).setDisplaySize(34, 22).setDepth(39).setVisible(false);
       const label = this.add.text(building.x, WORLD.groundY - 238, 'Лесопилка', {
         ...this.labelStyle(), color: '#465a46', fontSize: '14px'
       }).setOrigin(0.5).setDepth(70);
-      this.staticLayer.add([sprite, mechanism, label]);
+      this.staticLayer.add([sprite, mechanism, outfeed, label]);
       this.sawmillMechanics.set(building.id, {
+        buildingId: building.id,
+        sourceTreeId: building.sourceTreeId ?? '',
         graphics: mechanism,
+        outfeed,
         centerX: building.x - 17,
         centerY: WORLD.groundY - 88
       });
@@ -1427,18 +1458,27 @@ export class PrototypeScene extends Phaser.Scene {
   }
 
   private updateSawmillMechanics(time: number): void {
-    const phase = (time * 0.0045) % (Math.PI * 2);
-    for (const { graphics, centerX, centerY } of this.sawmillMechanics.values()) {
+    const states: Array<{ id: string; active: boolean; angle: number; outputAmount: number }> = [];
+    for (const { buildingId, sourceTreeId, graphics, outfeed, centerX, centerY } of this.sawmillMechanics.values()) {
+      const tree = this.simulation.world.trees.find((candidate) => candidate.id === sourceTreeId);
+      const worker = tree?.workerId
+        ? this.simulation.world.residents.find((candidate) => candidate.id === tree.workerId)
+        : undefined;
+      const active = Boolean(tree && tree.state === 'mature' && tree.cutProgress > 0 && worker &&
+        worker.role === 'woodcutter' && worker.mode === 'working');
+      const phase = active ? (time * 0.0045) % (Math.PI * 2) : 0;
+      const pile = this.simulation.world.stockpiles.find((candidate) => candidate.treeId === sourceTreeId);
+      const outputAmount = pile?.amount ?? 0;
+      outfeed.setVisible(outputAmount > 0);
       graphics.clear();
-      // Mask the painted spokes with a wood-colored hub, then draw a rotating
-      // set over the original gear. The building art stays still while its
-      // working mechanism turns continuously.
+      // Mask the painted spokes and show a still mechanism while the mill has
+      // no active cutter. Rotation and dust follow the model's live cut cycle.
       graphics.fillStyle(0x875633, 1);
       graphics.fillCircle(centerX, centerY, 17);
       graphics.lineStyle(3, 0x5a3924, 0.98);
       graphics.strokeCircle(centerX, centerY, 22);
       graphics.lineStyle(2.5, 0xe3b96c, 0.98);
-      for (let spoke = 0; spoke < 6; spoke += 1) {
+      for (let spoke = 0; spoke < (active ? 6 : 1); spoke += 1) {
         const angle = phase + spoke * Math.PI / 3;
         graphics.lineBetween(
           centerX + Math.cos(angle) * 5, centerY + Math.sin(angle) * 5,
@@ -1447,17 +1487,16 @@ export class PrototypeScene extends Phaser.Scene {
       }
       graphics.fillStyle(0xd1a260, 1);
       graphics.fillCircle(centerX, centerY, 4);
-      const dustAlpha = 0.22 + (Math.sin(phase * 2) + 1) * 0.28;
-      graphics.fillStyle(0xffe19a, dustAlpha);
-      // Keep the dust in the clean outfeed opening. The source PNG's baked
-      // colorful specks were removed; these two subtle flecks now move here.
-      graphics.fillCircle(centerX + 105 + Math.sin(phase) * 2.5, centerY + 8, 2.2);
-      graphics.fillStyle(0xffc96a, dustAlpha * 0.8);
-      graphics.fillCircle(centerX + 111 + Math.cos(phase * 1.2) * 2, centerY + 3, 1.7);
+      if (active) {
+        const dustAlpha = 0.22 + (Math.sin(phase * 2) + 1) * 0.28;
+        graphics.fillStyle(0xffe19a, dustAlpha);
+        graphics.fillCircle(centerX + 105 + Math.sin(phase) * 2.5, centerY + 8, 2.2);
+        graphics.fillStyle(0xffc96a, dustAlpha * 0.8);
+        graphics.fillCircle(centerX + 111 + Math.cos(phase * 1.2) * 2, centerY + 3, 1.7);
+      }
+      states.push({ id: buildingId, active, angle: Number(phase.toFixed(3)), outputAmount });
     }
-    this.game.canvas.dataset.sawmillAnimation = JSON.stringify([...this.sawmillMechanics.keys()].map((id) => ({
-      id, angle: Number(phase.toFixed(3))
-    })));
+    this.game.canvas.dataset.sawmillAnimation = JSON.stringify(states);
   }
 
   private publishStructureGrounding(): void {
