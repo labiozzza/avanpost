@@ -23,7 +23,7 @@ The old Vite development server on port 7070 was verified from its `/@vite/clien
 
 ## Public HTTP result
 
-At 2026-11-29 13:18:05 UTC, a direct HTTPS GET to `/_healthz` returned `HTTP/1.1 404 Not Found`, `Content-Type: text/html; charset=utf-8`, and Tuna's page titled `Туннель не найден`. The response had no `X-AVANPOST-Build` header and no JSON health body. Public HTML, release ID, Service Worker and JS/CSS hashes therefore remain **NOT VERIFIED**.
+At 2026-11-29 13:18:05 UTC, a direct HTTPS GET to `/_healthz` returned `HTTP/1.1 404 Not Found`, `Content-Type: text/html; charset=utf-8`, and Tuna's page titled `Туннель не найден`. A repeat at 13:25:01 UTC returned the same Tuna 404. Neither response had an `X-AVANPOST-Build` header or JSON health body. Public HTML, release ID, Service Worker and JS/CSS hashes therefore remain **NOT VERIFIED**.
 
 The browser tab opened at the public URL displayed an AVANPOST shell with older asset names `index-Rha_tgA4.js` and `index-Dw3-R3v8.css`. This may be a cached Service Worker response and is not evidence of the active public server. No owner save or browser cache was cleared.
 
