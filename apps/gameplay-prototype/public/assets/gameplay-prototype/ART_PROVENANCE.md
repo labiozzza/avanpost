@@ -36,3 +36,7 @@
   original atlas remains unchanged. The current browser preview loaded the
   female resident on the fresh settlement screen; residual edge fringe still
   requires manual art review and owner approval.
+
+- `mine-entrance-generated.png` is an exact runtime copy of the framed 1254×1254 RGBA candidate `assetgen-work/candidates/mine_entrance_20261129_framed.png`, generated with the ChatGPT image service through its first-party imagegen MCP. Phaser loads it as a 256×256 logical cell; measured alpha bounds give more than 16 px of transparent safety padding and a grounded display footprint of about 190×145 px. The older `mine-entrance.svg` remains untouched but is no longer loaded. Art review remains `MANUAL_REVIEW_REQUIRED`; the project owner has not approved the visual yet.
+
+- `house-level-2.png` is an exact runtime copy of the 1254×1254 RGBA candidate `assetgen-work/candidates/house_level_2_20261129.png`, generated with the ChatGPT image service via first-party imagegen MCP using the level-one `house.png` as its sole style/identity reference. Phaser loads it as texture `house-level-2`, measured against a 256×256 logical cell with alpha bounds `(36.951, 26.131)–(219.866, 229.053)`, at display size 339×339 and origin `(0.5, 1)`. The grounded visible silhouette is about 242×268 px, compared with 233×171 px for level one. It is used for level-two houses and upgrade sites, with a raised label and clickable visible bounds. Review remains `MANUAL_REVIEW_REQUIRED`; the project owner has not approved the art.

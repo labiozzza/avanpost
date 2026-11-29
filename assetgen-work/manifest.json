@@ -311,6 +311,105 @@
    "status": "APPROVED",
    "integrated": true,
    "approved": true
+  },
+  "mine_entrance_20261129": {
+   "candidate": "assetgen-work/candidates/mine_entrance_20261129_framed.png",
+   "request": "assetgen-work/requests/mine_entrance_20261129.request.json",
+   "processed": "apps/gameplay-prototype/public/assets/gameplay-prototype/mine-entrance-generated.png",
+   "status": "CANDIDATE",
+   "generated_on": "2026-11-29",
+   "tool": "mcp__imagegen__generate_image + mcp__imagegen__edit_image",
+   "provider": "ChatGPT image service (user plan via first-party imagegen MCP)",
+   "image_id": "img_7f14355ce04e",
+   "sha256": "ab3bf30622c32835e29da20e21f8763a68654c4ce392f21bc79903ba3d6a3f97",
+   "dimensions": {
+    "width": 1254,
+    "height": 1254
+   },
+   "alpha": {
+    "png_color_type": 6,
+    "transparent_pixels": 1143581,
+    "safe_padding_px_at_alpha_gt_16": {
+     "left": 39.2,
+     "top": 61.7,
+     "right": 39.8,
+     "bottom": 58.2
+    },
+    "visible_alpha_bounds_at_256": {
+     "left": 39.196,
+     "top": 61.652,
+     "right": 216.191,
+     "bottom": 197.818
+    },
+    "note": "RGBA PNG with verified transparency; alpha >16 bounding box leaves more than 16 logical px on every side."
+   },
+   "cell": {
+    "cell": 256,
+    "width_cells": 1,
+    "height_cells": 1,
+    "anchor": "bottom-center",
+    "pivot": {
+     "x": 0.5,
+     "y": 0.95
+    },
+    "display_width": 275,
+    "display_height": 273
+   },
+   "tech": "RGBA PNG; transparent background verified; visible silhouette centered, framed, and grounded through measured alpha bounds.",
+   "review": "MANUAL_REVIEW_REQUIRED",
+   "approved": false,
+   "integrated": true,
+   "prompt": "Use case: precise-object-edit\nAsset type: transparent 2D game sprite for a Phaser settlement game\nInput images: Image 1 is the mine sprite to refine. Keep its illustration style and identity.\nPrimary request: Recompose the same mine entrance so it fits the game's 256×256 logical cell and the mine's compact in-game footprint. Change the framing and proportions only: make the complete rocky mound more vertically compact and near-square, centered, with a visible silhouette approximately 1.3:1 width-to-height. Make the timber arch and dark entrance remain the focal point; keep the two short rails and single lantern.\nScene/backdrop: transparent.\nStyle/medium: preserve Image 1's polished AVANPOST cartoon game-art style, muted moss and stone, warm timber, dark outlines, soft upper-left light.\nComposition/framing: one centered side-view orthographic sprite, bottom-center pivot (0.5, 0.95), horizontal base; leave generous true transparent padding on all four sides, at least 7% of the full image width/height from every visible pixel.\nConstraints: preserve the same mine entrance, stone mound, timber braces, rails and lantern; no new objects; entire silhouette safely inside the frame; true transparent PNG.\nAvoid: cropping, broad horizontal mound, scenery, text, UI, watermark, new props, perspective change, multiple sprites.",
+   "initial_generation_prompt": "Use case: stylized-concept\nAsset type: transparent 2D game sprite for a Phaser settlement game\nPrimary request: Create one isolated medieval mine entrance built into a low rocky mound. Read clearly as a mine at about 190×145 px in game.\nScene/backdrop: transparent; a small horizontal ground line only.\nSubject: side-view orthographic mine adit with a dark arched opening framed by sturdy timber braces; gray-brown stones with a few muted moss patches; two short narrow-gauge rails emerging from the entrance; one small warm amber lantern beside the entrance.\nStyle/medium: clean flat-cartoon game art matching AVANPOST style B, rounded readable shapes, subtle dark-brown outlines, simple warm material shading.\nComposition/framing: one compact centered sprite, bottom-center pivot, fully in frame with at least 16 px transparent safety padding in a 256×256 logical cell.\nLighting/mood: soft daylight from upper left; damp eastern forest atmosphere, readable and welcoming.\nColor palette: damp slate and gray-brown rock, muted moss, warm golden-brown timber, small amber lantern accent.\nMaterials/textures: simple stone blocks, timber braces and clean rails, no photographic texture.\nText (verbatim): none.\nConstraints: true transparent PNG alpha; one sprite only, no atlas; keep silhouette legible when scaled down; horizontal ground line.\nAvoid: landscape, trees, people, carts, loose tools, UI, text, labels, icons, borders, watermark, extra perspective."
+  },
+  "house_level_2_20261129": {
+   "candidate": "assetgen-work/candidates/house_level_2_20261129.png",
+   "request": "assetgen-work/requests/house_level_2_20261129.request.json",
+   "processed": "apps/gameplay-prototype/public/assets/gameplay-prototype/house-level-2.png",
+   "status": "CANDIDATE",
+   "generated_on": "2026-11-29",
+   "tool": "mcp__imagegen__edit_image",
+   "provider": "ChatGPT image service (user plan via first-party imagegen MCP)",
+   "image_id": "img_54fc06bfb290",
+   "sha256": "910e5475fafe8deedb554b8c61107d95afd4814c122a5a277a08a8d592da3d9d",
+   "dimensions": {
+    "width": 1254,
+    "height": 1254
+   },
+   "alpha": {
+    "png_color_type": 6,
+    "transparent_pixels": 906235,
+    "safe_padding_px_at_alpha_gt_16": {
+     "left": 36.95,
+     "top": 26.13,
+     "right": 36.13,
+     "bottom": 26.95
+    },
+    "visible_alpha_bounds_at_256": {
+     "left": 36.951,
+     "top": 26.131,
+     "right": 219.866,
+     "bottom": 229.053
+    },
+    "note": "RGBA PNG with verified transparency; alpha >16 bounding box leaves more than 16 logical px on every side."
+   },
+   "cell": {
+    "cell": 256,
+    "width_cells": 1,
+    "height_cells": 1,
+    "anchor": "bottom-center",
+    "pivot": {
+     "x": 0.5,
+     "y": 0.95
+    },
+    "display_width": 339,
+    "display_height": 339
+   },
+   "tech": "RGBA PNG; true transparent background; centered two-storey silhouette, alpha bounds measured for consistent ground placement.",
+   "review": "MANUAL_REVIEW_REQUIRED",
+   "approved": false,
+   "integrated": true,
+   "prompt": "Use case: stylized-concept\nAsset type: transparent 2D game sprite for a Phaser settlement game\nInput images: Image 1 is the approved level-one house sprite. Use it only as the style and identity reference; keep the same architectural family, but create a visibly upgraded level-two version.\nPrimary request: Draw one finished, larger level-two version of this same cozy medieval cottage. Make the added upper storey unmistakable at small game scale while preserving a compact one-cell footprint.\nSubject: a single two-storey timber-and-thatch dwelling with the same stone foundation and ground-floor door as Image 1; cream plaster panels framed by warm dark timber; a complete upper floor with two small shuttered windows and visible cross-bracing; a broader golden thatched gable roof with a small dormer; one gray stone chimney. Keep the ground-floor door, lower window and stone footing recognizable from the reference.\nStyle/medium: match Image 1's polished hand-painted casual game art, rounded readable materials, warm golden thatch, brown timber, cream plaster, gray stone, soft dark outlines and gentle highlights.\nComposition/framing: side-view orthographic; one centered building only; horizontal ground line; bottom-center pivot (0.5, 0.95); whole silhouette inside a transparent 256×256 logical cell with at least 16 px of true transparent safety margin on every side. Keep the visible width close to the level-one house and make the upper floor add height.\nLighting/mood: soft daylight from upper left, warm and welcoming.\nScene/backdrop: transparent; a subtle contact shadow only.\nConstraints: finished complete house, not a construction site; clearly two storeys; one sprite, no atlas.\nAvoid: people, trees, landscape, fences, paths, extra detached structures, UI, text, labels, symbols, borders, watermark, perspective shift.\n\nAspect ratio: 1:1, square canvas."
   }
  },
  "integrated_at": "2026-10-20T18:30:24.391Z",

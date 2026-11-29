@@ -25,6 +25,11 @@ export const ART_SCALE = {
     width: 339, height: 339, alpha: { width: 176 / 256, height: 129 / 256 },
     bounds: { left: 44, top: 106, right: 220, bottom: 235 }
   },
+  houseLevel2: {
+    width: 339, height: 339,
+    alpha: { width: (219.866 - 36.951) / 256, height: (229.053 - 26.131) / 256 },
+    bounds: { left: 36.951, top: 26.131, right: 219.866, bottom: 229.053 }
+  },
   store: {
     width: 339, height: 339, alpha: { width: 184 / 256, height: 119 / 256 },
     bounds: { left: 31, top: 104, right: 215, bottom: 223 }
@@ -32,7 +37,11 @@ export const ART_SCALE = {
   sawmill: { width: 520, height: 235, alpha: { width: 0.94, height: 0.82 } },
   tree: { width: 330, height: 330, alpha: { width: 159 / 256, height: 186 / 256 } },
   stone: { width: 190, height: 190 * 1024 / 1536, alpha: { width: 1354 / 1536, height: 937 / 1024 } },
-  mine: { width: 190, height: 145, alpha: { width: 1, height: 0.9 } }
+  mine: {
+    width: 275, height: 273,
+    alpha: { width: 176.995 / 256, height: 136.166 / 256 },
+    bounds: { left: 39.196, top: 61.652, right: 216.191, bottom: 197.818 }
+  }
 } as const;
 const ANIMATIONS: Record<string, number[]> = {
   idle: [0],
@@ -232,9 +241,10 @@ export class PrototypeScene extends Phaser.Scene {
     this.load.image('wood-stockpile', `${PROTOTYPE_ASSET}stockpile_logs.png`);
     this.load.image('storehouse', `${ASSET}storehouse.png`);
     this.load.image('house', `${ASSET}house.png`);
+    this.load.image('house-level-2', `${PROTOTYPE_ASSET}house-level-2.png`);
     this.load.image('sawmill-operating', `${PROTOTYPE_ASSET}sawmill-operating-clean.png`);
     this.load.image('sawmill-construction', `${PROTOTYPE_ASSET}sawmill-construction-clean.png`);
-    this.load.image('mine-entrance', `${PROTOTYPE_ASSET}mine-entrance.svg`);
+    this.load.image('mine-entrance', `${PROTOTYPE_ASSET}mine-entrance-generated.png`);
     this.load.image('eastern-marsh-trees', `${PROTOTYPE_ASSET}eastern-marsh-trees.svg`);
     this.load.image('eastern-marsh-understory', `${PROTOTYPE_ASSET}eastern-marsh-understory.svg`);
     this.load.image('eastern-marsh-ground', `${PROTOTYPE_ASSET}eastern-marsh-ground.svg`);
@@ -265,6 +275,7 @@ export class PrototypeScene extends Phaser.Scene {
     this.game.canvas.dataset.roadsEnabled = String(FEATURES.roadsEnabled);
     this.game.canvas.dataset.residentVisibleHeight = (178 * ART_SCALE.residentScale).toFixed(1);
     this.game.canvas.dataset.houseVisibleHeight = (ART_SCALE.house.height * ART_SCALE.house.alpha.height).toFixed(1);
+    this.game.canvas.dataset.houseLevel2VisibleHeight = (ART_SCALE.houseLevel2.height * ART_SCALE.houseLevel2.alpha.height).toFixed(1);
     this.game.canvas.dataset.storeVisibleHeight = (ART_SCALE.store.height * ART_SCALE.store.alpha.height).toFixed(1);
     this.game.canvas.dataset.treeVisibleHeight = (ART_SCALE.tree.height * ART_SCALE.tree.alpha.height).toFixed(1);
     const textureAspect = (key: string) => {
@@ -274,6 +285,7 @@ export class PrototypeScene extends Phaser.Scene {
     this.game.canvas.dataset.spriteAspectScale = JSON.stringify({
       resident: (192 / 224) / (192 / 224),
       house: (ART_SCALE.house.width / ART_SCALE.house.height) / textureAspect('house'),
+      houseLevel2: (ART_SCALE.houseLevel2.width / ART_SCALE.houseLevel2.height) / textureAspect('house-level-2'),
       store: (ART_SCALE.store.width / ART_SCALE.store.height) / textureAspect('storehouse'),
       tree: (ART_SCALE.tree.width / ART_SCALE.tree.height) / textureAspect('tree'),
       stone: (ART_SCALE.stone.width / ART_SCALE.stone.height) / textureAspect('stone-outcrop'),
@@ -285,7 +297,7 @@ export class PrototypeScene extends Phaser.Scene {
         if (!this.anims.exists(animationKey)) {
           this.anims.create({
             key: animationKey, frames: frames.map((frame) => ({ key: texture, frame })),
-            frameRate: key === 'idle' ? 1 : 7, repeat: -1
+            frameRate: key === 'idle' ? 1 : key === 'walking' ? 9 : 7, repeat: -1
           });
         }
       }
@@ -598,6 +610,14 @@ export class PrototypeScene extends Phaser.Scene {
       layout.visibleBounds.right - layout.visibleBounds.left,
       layout.visibleBounds.bottom - layout.visibleBounds.top
     );
+  }
+
+  private mineSpriteLayout(worldX: number, groundY: number): ReturnType<typeof groundedSpriteLayout> {
+    const art = ART_SCALE.mine;
+    return groundedSpriteLayout({
+      worldX, groundY, textureWidth: 256, textureHeight: 256,
+      displayWidth: art.width, displayHeight: art.height, alpha: art.bounds
+    });
   }
 
   private screenRect(rectangle: Phaser.Geom.Rectangle): Phaser.Geom.Rectangle {
@@ -928,9 +948,12 @@ export class PrototypeScene extends Phaser.Scene {
   }
 
   private buildingBounds(building: PrototypeSimulation['world']['buildings'][number]): Phaser.Geom.Rectangle {
-    const art = building.kind === 'sawmill' ? ART_SCALE.sawmill
-      : building.kind === 'mine' ? ART_SCALE.mine : ART_SCALE.store;
-    return this.visibleArtBounds(building.x, WORLD.groundY + 5, art);
+    const art = building.kind === 'house'
+      ? (building.level ?? 1) > 1 ? ART_SCALE.houseLevel2 : ART_SCALE.house
+      : building.kind === 'sawmill' ? ART_SCALE.sawmill
+        : building.kind === 'mine' ? ART_SCALE.mine : ART_SCALE.store;
+    const groundY = building.kind === 'house' ? WORLD.groundY : WORLD.groundY + 5;
+    return this.visibleArtBounds(building.x, groundY, art);
   }
 
   private resolveDragTarget(residentId: string, x: number, y: number): DragTargetFeedback {
@@ -1303,6 +1326,7 @@ export class PrototypeScene extends Phaser.Scene {
         [id, x, buildingId, closedForDemolition]),
       buildings: this.simulation.world.buildings.map(({ id, kind, x, demolition, level, sourceTreeId }) =>
         [id, kind, x, Boolean(demolition), demolition?.paused, level, sourceTreeId]),
+      sites: this.simulation.world.sites.map(({ id, kind, upgradeBuildingId }) => [id, kind, upgradeBuildingId]),
       landCells: this.simulation.world.landCells.map(({ id, state }) => [id, state])
     });
     if (key === this.lastStructureKey) return;
@@ -1338,24 +1362,29 @@ export class PrototypeScene extends Phaser.Scene {
       }, true);
     }
     for (const building of this.simulation.world.buildings.filter((candidate) => candidate.kind === 'house')) {
-      const art = ART_SCALE.house;
+      const levelTwo = (building.level ?? 1) > 1;
+      const upgrading = !levelTwo && this.simulation.world.sites.some((site) =>
+        site.kind === 'house-upgrade' && site.upgradeBuildingId === building.id);
+      const art = levelTwo ? ART_SCALE.houseLevel2 : ART_SCALE.house;
+      const texture = levelTwo ? 'house-level-2' : 'house';
       const layout = groundedSpriteLayout({
         worldX: building.x, groundY: WORLD.groundY, textureWidth: 256, textureHeight: 256,
         displayWidth: art.width, displayHeight: art.height, alpha: art.bounds
       });
-      const sprite = this.add.image(layout.x, layout.y, 'house')
+      const sprite = this.add.image(layout.x, layout.y, texture)
         .setOrigin(0.5, 1).setDisplaySize(
           art.width, art.height
         ).setDepth(35);
-      const label = this.add.text(building.x, WORLD.groundY - 238,
-        (building.level ?? 1) > 1 ? `Дом · ур. ${building.level}` : 'Дом',
-        { ...this.labelStyle(), color: '#465a46' }).setOrigin(0.5).setDepth(70);
+      const labelY = WORLD.groundY - (levelTwo || upgrading ? 314 : 238);
+      const label = this.add.text(building.x, labelY,
+        upgrading ? '' : levelTwo ? `Дом · ур. ${building.level}` : 'Дом',
+        { ...this.labelStyle(), color: '#465a46' }).setOrigin(0.5).setDepth(70).setVisible(!upgrading);
       this.staticLayer.add([sprite, label]);
       this.registerLabel(label, {
         kind: 'building',
         id: building.id,
         priority: 55,
-        anchor: () => ({ x: building.x, y: WORLD.groundY - 238 }),
+        anchor: () => ({ x: building.x, y: labelY }),
         objectBounds: () => this.visibleArtBounds(building.x, WORLD.groundY, art)
       }, true);
     }
@@ -1381,7 +1410,8 @@ export class PrototypeScene extends Phaser.Scene {
     }
     for (const building of this.simulation.world.buildings.filter((candidate) => candidate.kind === 'mine')) {
       const art = ART_SCALE.mine;
-      const sprite = this.add.image(building.x, WORLD.groundY + 5, 'mine-entrance')
+      const layout = this.mineSpriteLayout(building.x, WORLD.groundY + 5);
+      const sprite = this.add.image(layout.x, layout.y, 'mine-entrance')
         .setOrigin(0.5, 1).setDisplaySize(art.width, art.height).setDepth(37);
       const label = this.add.text(building.x, WORLD.groundY - 160, 'Шахта', {
         ...this.labelStyle(), color: '#465a46', fontSize: '14px'
@@ -1434,24 +1464,31 @@ export class PrototypeScene extends Phaser.Scene {
     const entries = [
       ...this.simulation.world.stores.map((store) => ({ id: store.buildingId ?? store.id, kind: 'warehouse' as const, x: store.x })),
       ...this.simulation.world.buildings.filter((building) => building.kind === 'house')
-        .map((building) => ({ id: building.id, kind: 'house' as const, x: building.x })),
+        .map((building) => ({ id: building.id, kind: 'house' as const, x: building.x, level: building.level ?? 1 })),
       ...this.simulation.world.buildings.filter((building) => building.kind === 'sawmill')
         .map((building) => ({ id: building.id, kind: 'sawmill' as const, x: building.x })),
       ...this.simulation.world.buildings.filter((building) => building.kind === 'mine')
         .map((building) => ({ id: building.id, kind: 'mine' as const, x: building.x })),
       ...this.simulation.world.sites.filter((site) => site.kind !== 'road')
-        .map((site) => ({ id: site.id, kind: site.kind === 'house-upgrade' ? 'house' as const : site.kind, x: site.x }))
+        .map((site) => ({ id: site.id, kind: site.kind === 'house-upgrade' ? 'house' as const : site.kind,
+          x: site.x, level: site.kind === 'house-upgrade' ? 2 : 1 }))
     ];
     this.game.canvas.dataset.structureGrounding = JSON.stringify(entries.map((entry) => {
       if (entry.kind === 'sawmill') return {
         id: entry.id, kind: entry.kind, groundY: WORLD.groundY,
         visibleBottomY: WORLD.groundY + 5, displayWidth: ART_SCALE.sawmill.width, displayHeight: ART_SCALE.sawmill.height
       };
-      if (entry.kind === 'mine') return {
-        id: entry.id, kind: entry.kind, groundY: WORLD.groundY,
-        visibleBottomY: WORLD.groundY + 5, displayWidth: ART_SCALE.mine.width, displayHeight: ART_SCALE.mine.height
-      };
-      const art = entry.kind === 'house' ? ART_SCALE.house : ART_SCALE.store;
+      if (entry.kind === 'mine') {
+        const layout = this.mineSpriteLayout(entry.x, WORLD.groundY + 5);
+        return {
+          id: entry.id, kind: entry.kind, groundY: WORLD.groundY,
+          visibleBottomY: layout.visibleBounds.bottom,
+          displayWidth: ART_SCALE.mine.width, displayHeight: ART_SCALE.mine.height
+        };
+      }
+      const art = entry.kind === 'house'
+        ? entry.level > 1 ? ART_SCALE.houseLevel2 : ART_SCALE.house
+        : ART_SCALE.store;
       const layout = groundedSpriteLayout({
         worldX: entry.x, groundY: WORLD.groundY, textureWidth: 256, textureHeight: 256,
         displayWidth: art.width, displayHeight: art.height, alpha: art.bounds
@@ -1561,12 +1598,16 @@ export class PrototypeScene extends Phaser.Scene {
           : placementKind === 'sawmill' ? ART_SCALE.sawmill : placementKind === 'mine' ? ART_SCALE.mine : ART_SCALE.store;
         const texture = placementKind === 'house' ? 'house'
           : placementKind === 'sawmill' ? 'sawmill-operating' : placementKind === 'mine' ? 'mine-entrance' : 'storehouse';
+        const previewX = plot.left + footprint.widthCells * CELL_SIZE / 2;
+        const previewLayout = placementKind === 'mine'
+          ? this.mineSpriteLayout(previewX, WORLD.groundY + 5)
+          : { x: previewX, y: WORLD.groundY + 5 };
         if (!this.placementPreview) {
-          this.placementPreview = this.add.image(plot.centerX, WORLD.groundY + 5, texture)
+          this.placementPreview = this.add.image(previewLayout.x, previewLayout.y, texture)
             .setOrigin(0.5, 1).setDepth(48).setAlpha(0.52);
         } else this.placementPreview.setTexture(texture);
         this.placementPreview.setPosition(
-          plot.left + footprint.widthCells * CELL_SIZE / 2, WORLD.groundY + 5
+          previewLayout.x, previewLayout.y
         )
           .setDisplaySize(art.width, art.height).setVisible(true)
           .setTint(placement.ok ? 0xdde8d2 : 0xe7c5b5);
@@ -1714,11 +1755,12 @@ export class PrototypeScene extends Phaser.Scene {
     if (!visual) {
       const siteIsHouse = site.kind === 'house' || site.kind === 'house-upgrade';
       const art = site.kind === 'sawmill' ? ART_SCALE.sawmill : site.kind === 'mine' ? ART_SCALE.mine
-        : siteIsHouse ? ART_SCALE.house : ART_SCALE.store;
+        : site.kind === 'house-upgrade' ? ART_SCALE.houseLevel2 : siteIsHouse ? ART_SCALE.house : ART_SCALE.store;
       const texture = site.kind === 'sawmill' ? 'sawmill-construction' : site.kind === 'mine' ? 'mine-entrance'
-        : siteIsHouse ? 'house' : 'storehouse';
-      const layout = site.kind === 'sawmill' || site.kind === 'mine'
+        : site.kind === 'house-upgrade' ? 'house-level-2' : siteIsHouse ? 'house' : 'storehouse';
+      const layout = site.kind === 'sawmill'
         ? { x: site.x, y: site.y + 5 }
+        : site.kind === 'mine' ? this.mineSpriteLayout(site.x, site.y + 5)
         : groundedSpriteLayout({
           worldX: site.x, groundY: site.y, textureWidth: 256, textureHeight: 256,
           displayWidth: art.width, displayHeight: art.height,
@@ -1741,8 +1783,10 @@ export class PrototypeScene extends Phaser.Scene {
         id: site.id,
         priority: 75,
         anchor: () => ({ x: site.x, y: site.y - (site.kind === 'sawmill' ? 280 : 298) }),
-        objectBounds: () => site.kind === 'sawmill' || site.kind === 'mine'
+        objectBounds: () => site.kind === 'sawmill'
           ? new Phaser.Geom.Rectangle(site.x - art.width / 2, site.y - art.height, art.width, art.height)
+          : site.kind === 'mine' ? this.visibleArtBounds(site.x, site.y + 5, ART_SCALE.mine)
+          : siteIsHouse ? this.visibleArtBounds(site.x, site.y, art)
           : new Phaser.Geom.Rectangle(site.x - 146, site.y - 275, 292, 275)
       });
     }
@@ -1927,12 +1971,12 @@ export class PrototypeScene extends Phaser.Scene {
     const site = this.simulation.world.sites.find((candidate) => Math.abs(candidate.x - x) < 145 &&
       y > WORLD.groundY - 310 && y < WORLD.groundY + 16);
     if (site) { this.callbacks.onObject('site', site.id); return; }
-    const building = this.simulation.world.buildings.find((candidate) =>
-      Math.abs(candidate.x - x) < (candidate.kind === 'sawmill' ? ART_SCALE.sawmill.width / 2 + 12
-        : candidate.kind === 'mine' ? ART_SCALE.mine.width / 2 + 12 : 150) &&
-      y > WORLD.groundY - (candidate.kind === 'sawmill' ? ART_SCALE.sawmill.height + 20
-        : candidate.kind === 'mine' ? ART_SCALE.mine.height + 20 : 220) &&
-      y < WORLD.groundY + 15);
+    const building = this.simulation.world.buildings.find((candidate) => {
+      if (candidate.kind === 'mine' || candidate.kind === 'house') return this.buildingBounds(candidate).contains(x, y);
+      return Math.abs(candidate.x - x) < (candidate.kind === 'sawmill' ? ART_SCALE.sawmill.width / 2 + 12 : 150) &&
+        y > WORLD.groundY - (candidate.kind === 'sawmill' ? ART_SCALE.sawmill.height + 20 : 220) &&
+        y < WORLD.groundY + 15;
+    });
     if (building) {
       this.callbacks.onObject('building', building.id);
       this.showNotice(building.kind === 'house' ? `Дом · уровень ${building.level ?? 1} · увеличивает вместимость жилья`

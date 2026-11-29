@@ -1,0 +1,30 @@
+{
+  "asset_id": "house_level_2_20261129",
+  "game_id": "avanpost-gameplay-prototype-v0.1",
+  "category": "buildings",
+  "kind": "house-upgrade-level-2",
+  "style_id": "avanpost_sideview_v1_style_b_flat",
+  "style_reference_files": [
+    "apps/gameplay-prototype/public/assets/peace-v2/house.png"
+  ],
+  "logical_cell_px": 256,
+  "pivot": {
+    "x": 0.5,
+    "y": 0.95
+  },
+  "background": "transparent",
+  "output_format": "png",
+  "prompt": "Use case: stylized-concept\nAsset type: transparent 2D game sprite for a Phaser settlement game\nInput images: Image 1 is the approved level-one house sprite. Use it only as the style and identity reference; keep the same architectural family, but create a visibly upgraded level-two version.\nPrimary request: Draw one finished, larger level-two version of this same cozy medieval cottage. Make the added upper storey unmistakable at small game scale while preserving a compact one-cell footprint.\nSubject: a single two-storey timber-and-thatch dwelling with the same stone foundation and ground-floor door as Image 1; cream plaster panels framed by warm dark timber; a complete upper floor with two small shuttered windows and visible cross-bracing; a broader golden thatched gable roof with a small dormer; one gray stone chimney. Keep the ground-floor door, lower window and stone footing recognizable from the reference.\nStyle/medium: match Image 1's polished hand-painted casual game art, rounded readable materials, warm golden thatch, brown timber, cream plaster, gray stone, soft dark outlines and gentle highlights.\nComposition/framing: side-view orthographic; one centered building only; horizontal ground line; bottom-center pivot (0.5, 0.95); whole silhouette inside a transparent 256×256 logical cell with at least 16 px of true transparent safety margin on every side. Keep the visible width close to the level-one house and make the upper floor add height.\nLighting/mood: soft daylight from upper left, warm and welcoming.\nScene/backdrop: transparent; a subtle contact shadow only.\nConstraints: finished complete house, not a construction site; clearly two storeys; one sprite, no atlas.\nAvoid: people, trees, landscape, fences, paths, extra detached structures, UI, text, labels, symbols, borders, watermark, perspective shift.\n\nAspect ratio: 1:1, square canvas.",
+  "acceptance": {
+    "safe_padding_px": 16,
+    "allow_unreviewed": false,
+    "logical_footprint_cells": {
+      "width": 1,
+      "height": 1
+    },
+    "distinctive_features": [
+      "two visible storeys",
+      "same foundation and entrance as level one"
+    ]
+  }
+}
