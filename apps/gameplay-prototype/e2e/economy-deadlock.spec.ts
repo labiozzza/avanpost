@@ -90,6 +90,8 @@ test('owner sequence fills the warehouse, reassigns the hauler and completes a h
   await expect.poll(async () => (await sampleWorld()).sites.length).toBe(1);
   await expect.poll(async () => (await sampleWorld()).residents[2]!.mode,
     { timeout: 300_000, intervals: [200, 500, 1000] }).toBe('building');
+  await expect.poll(async () => (await sampleWorld()).sites[0]?.progress ?? 0,
+    { timeout: 10_000, intervals: [100, 200, 500] }).toBeGreaterThan(0);
   const delivered = await sampleWorld();
   expect(delivered.sites[0]!.deliveredWood + delivered.sites[0]!.deliveredOre).toBeGreaterThan(0);
   expect(delivered.sites[0]!.progress).toBeGreaterThan(0);
